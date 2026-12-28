@@ -32,40 +32,51 @@ type TestDB struct {
 	Name string
 }
 
+// CreateDatabase creates an empty scratch database and returns its DSN and
+// a function that drops it. It does not need a testing.TB, so demo
+// programs can use it too.
+func CreateDatabase(ctx context.Context) (dsn, name string, drop func() error, err error) {
+	admin, err := pgx.Connect(ctx, AdminDSN())
+	if err != nil {
+		return "", "", nil, fmt.Errorf("connect to test postgres at %s (run `docker compose up -d`): %w", AdminDSN(), err)
+	}
+	defer admin.Close(ctx)
+
+	name = "chat_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		return "", "", nil, fmt.Errorf("create database: %w", err)
+	}
+	u, _ := url.Parse(AdminDSN())
+	u.Path = "/" + name
+	drop = func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		c, err := pgx.Connect(ctx, AdminDSN())
+		if err != nil {
+			return err
+		}
+		defer c.Close(ctx)
+		_, err = c.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name))
+		return err
+	}
+	return u.String(), name, drop, nil
+}
+
 // NewEmptyDB creates a fresh database with no migrations applied.
 func NewEmptyDB(t testing.TB) *TestDB {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
-	admin, err := pgx.Connect(ctx, AdminDSN())
+	dsn, name, drop, err := CreateDatabase(ctx)
 	if err != nil {
-		t.Fatalf("connect to test postgres at %s (run `docker compose up -d`): %v", AdminDSN(), err)
+		t.Fatal(err)
 	}
-	defer admin.Close(ctx)
-
-	name := "chat_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatalf("create test database: %v", err)
-	}
-	u, _ := url.Parse(AdminDSN())
-	u.Path = "/" + name
-	dsn := u.String()
-
 	tdb := &TestDB{DSN: dsn, Name: name}
 	t.Cleanup(func() {
 		if tdb.Pool != nil {
 			tdb.Pool.Close()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		c, err := pgx.Connect(ctx, AdminDSN())
-		if err != nil {
-			t.Logf("cleanup connect: %v", err)
-			return
-		}
-		defer c.Close(ctx)
-		if _, err := c.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name)); err != nil {
+		if err := drop(); err != nil {
 			t.Logf("drop test database: %v", err)
 		}
 	})

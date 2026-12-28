@@ -31,7 +31,7 @@ matrix:
 	go test -count=1 -tags faultinject -run TestFaultMatrix -v ./internal/gateway/
 
 demo-recovery:
-	go run -tags faultinject ./cmd/demorecovery
+	go run ./cmd/demorecovery
 
 loadtest:
 	go run ./cmd/loadgen -users 500 -duration 60s
