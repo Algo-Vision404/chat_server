@@ -28,7 +28,7 @@ test-crash:
 	go test -count=1 -tags faultinject -run Crash -v ./test/crash/
 
 matrix:
-	go run -tags faultinject ./cmd/faultmatrix
+	go test -count=1 -tags faultinject -run TestFaultMatrix -v ./internal/gateway/
 
 demo-recovery:
 	go run -tags faultinject ./cmd/demorecovery

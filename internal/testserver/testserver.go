@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -122,6 +123,10 @@ type Conn struct {
 	WS    *websocket.Conn
 	Pings chan []byte
 	ctx   context.Context
+
+	frames  chan Frame
+	done    chan struct{}
+	readErr error
 }
 
 // DialOptions returns dial options authenticating with token.
@@ -160,7 +165,25 @@ func (s *Server) TryDial(opts *websocket.DialOptions) (*Conn, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(1 << 22)
-	c := &Conn{T: s.T, WS: ws, Pings: pings, ctx: context.Background()}
+	c := &Conn{T: s.T, WS: ws, Pings: pings, ctx: context.Background(), frames: make(chan Frame, 4096), done: make(chan struct{})}
+	// A single background reader: a timed-out Read would close the socket
+	// in coder/websocket, so timeouts are applied to the channel instead.
+	go func() {
+		defer close(c.done)
+		for {
+			_, data, err := ws.Read(context.Background())
+			if err != nil {
+				c.readErr = err
+				return
+			}
+			var f Frame
+			if json.Unmarshal(data, &f) != nil {
+				continue
+			}
+			f.Raw = data
+			c.frames <- f
+		}
+	}()
 	s.T.Cleanup(func() { ws.CloseNow() })
 	return c, nil
 }
@@ -187,19 +210,46 @@ func (c *Conn) Next(timeout time.Duration) Frame {
 	return f
 }
 
+// ErrTimeout is returned by TryNext when no frame arrived in time. The
+// connection stays open.
+var ErrTimeout = errors.New("testserver: timed out waiting for frame")
+
+// TryNext returns the next frame. After the connection closes, buffered
+// frames are drained first, then the read error (e.g. the close status)
+// is returned.
 func (c *Conn) TryNext(timeout time.Duration) (Frame, error) {
-	ctx, cancel := context.WithTimeout(c.ctx, timeout)
-	defer cancel()
-	_, data, err := c.WS.Read(ctx)
-	if err != nil {
-		return Frame{}, err
+	if timeout <= 0 {
+		timeout = time.Millisecond
 	}
-	var f Frame
-	if err := json.Unmarshal(data, &f); err != nil {
-		return Frame{}, err
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case f := <-c.frames:
+		return f, nil
+	case <-c.done:
+		select {
+		case f := <-c.frames:
+			return f, nil
+		default:
+			return Frame{}, c.readErr
+		}
+	case <-t.C:
+		return Frame{}, ErrTimeout
 	}
-	f.Raw = data
-	return f, nil
+}
+
+// Closed is closed when the server side ends the connection.
+func (c *Conn) Closed() <-chan struct{} { return c.done }
+
+// Drain discards buffered frames.
+func (c *Conn) Drain() {
+	for {
+		select {
+		case <-c.frames:
+		default:
+			return
+		}
+	}
 }
 
 // NextOf skips frames until one of type typ arrives.
