@@ -14,7 +14,9 @@ import (
 	"chatserver/internal/broker"
 	"chatserver/internal/chat"
 	"chatserver/internal/config"
+	"chatserver/internal/gateway"
 	"chatserver/internal/httpx"
+	"chatserver/internal/metrics"
 )
 
 type App struct {
@@ -24,9 +26,11 @@ type App struct {
 	handler  http.Handler
 	draining atomic.Bool
 
-	Broker broker.Broker
-	Auth   *auth.Service
-	Chat   *chat.Service
+	Broker  broker.Broker
+	Auth    *auth.Service
+	Chat    *chat.Service
+	Gateway *gateway.Gateway
+	Metrics *metrics.Metrics
 }
 
 type options struct {
@@ -71,11 +75,28 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 	if o.wrapPublisher != nil {
 		pub = o.wrapPublisher(pub)
 	}
+	a.Metrics = metrics.New()
 	a.Chat = chat.NewService(pool, pub, log, chat.Config{MaxBodyChars: cfg.MaxBodyChars})
+	a.Chat.OnPublishError = a.Metrics.PublishErrors.Inc
+
+	a.Gateway = gateway.New(gateway.Config{
+		WatermarkInterval: cfg.WatermarkInterval,
+		SnapshotInterval:  cfg.SnapshotInterval,
+		PingInterval:      cfg.PingInterval,
+		SessionCheck:      cfg.SessionCheck,
+		MaxFrameBytes:     cfg.MaxFrameBytes,
+		OutboundQueue:     cfg.OutboundQueue,
+		WriteTimeout:      cfg.WriteTimeout,
+		AllowedOrigins:    cfg.AllowedOrigins,
+	}, authSvc, a.Chat, a.Broker, log, a.Metrics)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
 	mux.HandleFunc("GET /readyz", a.readyz)
+	if cfg.MetricsEnabled {
+		mux.Handle("GET /metrics", a.Metrics.Handler())
+	}
+	mux.Handle("GET /v1/ws", a.Gateway)
 	authSvc.Routes(mux, authSvc.Middleware)
 	a.Chat.Routes(mux, authSvc.Middleware)
 	a.handler = httpx.Middleware(log, mux)
@@ -105,8 +126,12 @@ func (a *App) readyz(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
-// Shutdown marks the app as draining.
+// Shutdown marks the app as draining, then drains WebSocket connections:
+// in-flight frame handlers finish and their ACKs are flushed before each
+// connection is closed.
 func (a *App) Shutdown(ctx context.Context) error {
 	a.draining.Store(true)
-	return nil
+	err := a.Gateway.Shutdown(ctx)
+	_ = a.Broker.Close()
+	return err
 }
