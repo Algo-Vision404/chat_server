@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS receipts;
+DROP TABLE IF EXISTS events;
+DROP TABLE IF EXISTS messages;
+DROP TABLE IF EXISTS members;
+DROP TABLE IF EXISTS conversations;
