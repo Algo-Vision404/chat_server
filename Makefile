@@ -1,4 +1,4 @@
-.PHONY: db-up db-down run build test test-fault test-crash vet matrix demo-recovery loadtest
+.PHONY: db-up db-down run build test test-fault test-crash vet matrix demo-recovery loadtest loadtest-2n
 
 db-up:
 	docker compose up -d --wait
@@ -37,4 +37,7 @@ demo-%:
 	go run ./cmd/demo $*
 
 loadtest:
-	go run ./cmd/loadgen -users 500 -duration 60s
+	go run ./cmd/loadgen -users 500 -duration 60s -db-pool 32
+
+loadtest-2n:
+	go run ./cmd/loadgen -users 500 -duration 60s -nodes 2 -db-pool 16

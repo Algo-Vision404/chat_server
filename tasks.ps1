@@ -20,7 +20,8 @@ switch ($Target) {
     'demo-presence' { go run ./cmd/demo presence }
     'demo-limits'   { go run ./cmd/demo limits }
     'demo-shutdown' { go run ./cmd/demo shutdown }
-    'loadtest'      { go run ./cmd/loadgen -users 500 -duration 60s }
+    'loadtest'      { go run ./cmd/loadgen -users 500 -duration 60s -db-pool 32 }
+    'loadtest-2n'   { go run ./cmd/loadgen -users 500 -duration 60s -nodes 2 -db-pool 16 }
     default         { throw "unknown target '$Target'" }
 }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

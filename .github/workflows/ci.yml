@@ -21,8 +21,18 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     env:
       CHAT_TEST_DATABASE_URL: postgres://chat:chat@localhost:55432/postgres?sslmode=disable
+      CHAT_TEST_REDIS_URL: redis://localhost:56379/0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

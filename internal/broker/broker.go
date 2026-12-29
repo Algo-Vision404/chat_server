@@ -23,6 +23,12 @@ type Broker interface {
 	Close() error
 }
 
+// MultiPublisher is implemented by brokers that can publish one payload to
+// many topics in a single round trip (e.g. a Redis pipeline).
+type MultiPublisher interface {
+	PublishMany(ctx context.Context, topics []string, payload []byte) error
+}
+
 // UserTopic is the per-user topic: every frame for a user's connections on
 // any node is published here.
 func UserTopic(id uuid.UUID) string { return "user:" + id.String() }

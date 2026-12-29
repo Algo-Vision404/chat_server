@@ -23,6 +23,13 @@ func (p BrokerPublisher) Publish(ctx context.Context, d Delivery) error {
 	if err != nil {
 		return err
 	}
+	if mp, ok := p.Broker.(broker.MultiPublisher); ok {
+		topics := make([]string, len(d.Recipients))
+		for i, r := range d.Recipients {
+			topics[i] = broker.UserTopic(r)
+		}
+		return mp.PublishMany(ctx, topics, frame)
+	}
 	var errs []error
 	for _, r := range d.Recipients {
 		if err := p.Broker.Publish(ctx, broker.UserTopic(r), frame); err != nil {

@@ -53,6 +53,10 @@ type Config struct {
 	RateTypingPerSec float64
 	RateTypingBurst  int
 
+	// Broker selects live fan-out: "inprocess" (single node) or "redis".
+	Broker   string
+	RedisURL string
+
 	ShutdownTimeout time.Duration
 	OTelStdout      bool
 	MetricsEnabled  bool
@@ -91,6 +95,8 @@ func Default() Config {
 		RateSyncBurst:     300,
 		RateTypingPerSec:  10,
 		RateTypingBurst:   20,
+		Broker:            "inprocess",
+		RedisURL:          "redis://localhost:56379/0",
 		ShutdownTimeout:   15 * time.Second,
 		MetricsEnabled:    true,
 	}
@@ -149,6 +155,8 @@ func FromEnv() (Config, error) {
 	str("CHAT_ADDR", &c.Addr)
 	str("CHAT_DATABASE_URL", &c.DatabaseURL)
 	str("CHAT_LOG_LEVEL", &c.LogLevel)
+	str("CHAT_BROKER", &c.Broker)
+	str("CHAT_REDIS_URL", &c.RedisURL)
 	boolean("CHAT_AUTO_MIGRATE", &c.AutoMigrate)
 	dur("CHAT_ACCESS_TTL", &c.AccessTTL)
 	dur("CHAT_REFRESH_TTL", &c.RefreshTTL)
@@ -203,6 +211,9 @@ func (c Config) Validate() error {
 	}
 	if c.DatabaseURL == "" {
 		return fmt.Errorf("config: CHAT_DATABASE_URL is required")
+	}
+	if c.Broker != "inprocess" && c.Broker != "redis" {
+		return fmt.Errorf("config: CHAT_BROKER must be 'inprocess' or 'redis', got %q", c.Broker)
 	}
 	return nil
 }

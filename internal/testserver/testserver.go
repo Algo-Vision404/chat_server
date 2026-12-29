@@ -58,10 +58,16 @@ func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// Start launches a server. mutate may adjust the config.
+// Start launches a server on a fresh database. mutate may adjust the config.
 func Start(t testing.TB, mutate func(*config.Config), opts ...app.Option) *Server {
 	t.Helper()
-	tdb := testutil.NewDB(t)
+	return StartOn(t, testutil.NewDB(t), mutate, opts...)
+}
+
+// StartOn launches a server on an existing database, so several nodes can
+// share one (multi-node tests). The caller owns tdb.
+func StartOn(t testing.TB, tdb *testutil.TestDB, mutate func(*config.Config), opts ...app.Option) *Server {
+	t.Helper()
 	cfg := Config()
 	if mutate != nil {
 		mutate(&cfg)

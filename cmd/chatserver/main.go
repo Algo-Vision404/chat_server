@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"chatserver/internal/app"
+	"chatserver/internal/broker/redisbroker"
 	"chatserver/internal/config"
 	"chatserver/internal/db"
 	"chatserver/internal/telemetry"
@@ -68,7 +70,16 @@ func run() error {
 	}
 	defer pool.Close()
 
-	a, err := app.New(cfg, pool, log)
+	var opts []app.Option
+	if cfg.Broker == "redis" {
+		rb, err := redisbroker.New(ctx, cfg.RedisURL, log)
+		if err != nil {
+			return fmt.Errorf("redis broker: %w", err)
+		}
+		opts = append(opts, app.WithBroker(rb)) // closed by a.Shutdown
+		log.Info("using redis broker", "url", redactURL(cfg.RedisURL))
+	}
+	a, err := app.New(cfg, pool, log, opts...)
 	if err != nil {
 		return err
 	}
@@ -112,6 +123,15 @@ func run() error {
 	}
 	log.Info("shutdown complete")
 	return nil
+}
+
+// redactURL hides credentials before logging a connection URL.
+func redactURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "(unparseable)"
+	}
+	return u.Redacted()
 }
 
 func newLogger(level string) *slog.Logger {

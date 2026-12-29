@@ -131,6 +131,29 @@ func Run(t *testing.T, newBroker func(t *testing.T) broker.Broker, settle time.D
 		}
 	})
 
+	t.Run("PublishManyIfSupported", func(t *testing.T) {
+		b := newBroker(t)
+		mp, ok := b.(broker.MultiPublisher)
+		if !ok {
+			t.Skip("broker does not implement MultiPublisher")
+		}
+		x, y, z := newCollector(), newCollector(), newCollector()
+		defer b.Subscribe("m1", x.handler)()
+		defer b.Subscribe("m2", y.handler)()
+		defer b.Subscribe("m3", z.handler)()
+		time.Sleep(settle)
+		if err := mp.PublishMany(ctx, []string{"m1", "m2"}, []byte("fan")); err != nil {
+			t.Fatal(err)
+		}
+		if string(x.waitN(t, 1)[0]) != "fan" || string(y.waitN(t, 1)[0]) != "fan" {
+			t.Fatal("payload mismatch")
+		}
+		time.Sleep(settle + 20*time.Millisecond)
+		if z.count() != 0 {
+			t.Fatal("delivered to a topic not in the list")
+		}
+	})
+
 	t.Run("PublishAfterCloseFails", func(t *testing.T) {
 		b := newBroker(t)
 		_ = b.Close()
