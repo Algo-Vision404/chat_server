@@ -32,22 +32,22 @@ type Config struct {
 	AllowedOrigins []string
 
 	// Presence and typing.
-	AwayAfter     time.Duration
-	PresenceGrace time.Duration
-	TypingTTL     time.Duration
+	AwayAfter      time.Duration
+	PresenceGrace  time.Duration
+	TypingTTL      time.Duration
 	TypingThrottle time.Duration
 
 	// Limits and backpressure.
-	MaxFrameBytes     int64
-	MaxBodyChars      int
-	OutboundQueue     int
-	WriteTimeout      time.Duration
-	RateUserPerSec    float64
-	RateUserBurst     int
-	RateIPPerSec      float64
-	RateIPBurst       int
-	RateAuthPerSec    float64
-	RateAuthBurst     int
+	MaxFrameBytes  int64
+	MaxBodyChars   int
+	OutboundQueue  int
+	WriteTimeout   time.Duration
+	RateUserPerSec float64
+	RateUserBurst  int
+	RateIPPerSec   float64
+	RateIPBurst    int
+	RateAuthPerSec float64
+	RateAuthBurst  int
 
 	ShutdownTimeout time.Duration
 	OTelStdout      bool

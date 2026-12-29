@@ -27,12 +27,12 @@ import (
 )
 
 type Server struct {
-	T    testing.TB
-	App  *app.App
-	HTTP *httptest.Server
-	DB   *testutil.TestDB
-	Cfg  config.Config
-	URL  string
+	T     testing.TB
+	App   *app.App
+	HTTP  *httptest.Server
+	DB    *testutil.TestDB
+	Cfg   config.Config
+	URL   string
 	WSURL string
 }
 

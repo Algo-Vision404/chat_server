@@ -13,16 +13,16 @@ import (
 type Metrics struct {
 	Registry *prometheus.Registry
 
-	Connections        prometheus.Gauge
-	ConnectionsTotal   prometheus.Counter
-	SendLatency        prometheus.Histogram
-	SyncEvents         prometheus.Histogram
-	PublishErrors      prometheus.Counter
-	DroppedFrames      prometheus.Counter
-	SlowConsumers      prometheus.Counter
-	QueueDepth         prometheus.Histogram
-	RateLimited        *prometheus.CounterVec
-	FramesIn           *prometheus.CounterVec
+	Connections      prometheus.Gauge
+	ConnectionsTotal prometheus.Counter
+	SendLatency      prometheus.Histogram
+	SyncEvents       prometheus.Histogram
+	PublishErrors    prometheus.Counter
+	DroppedFrames    prometheus.Counter
+	SlowConsumers    prometheus.Counter
+	QueueDepth       prometheus.Histogram
+	RateLimited      *prometheus.CounterVec
+	FramesIn         *prometheus.CounterVec
 }
 
 func New() *Metrics {

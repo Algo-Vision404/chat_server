@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"chatserver/internal/auth"
@@ -17,6 +18,7 @@ import (
 	"chatserver/internal/gateway"
 	"chatserver/internal/httpx"
 	"chatserver/internal/metrics"
+	"chatserver/internal/presence"
 	"chatserver/internal/typing"
 )
 
@@ -27,12 +29,13 @@ type App struct {
 	handler  http.Handler
 	draining atomic.Bool
 
-	Broker  broker.Broker
-	Auth    *auth.Service
-	Chat    *chat.Service
-	Gateway *gateway.Gateway
-	Metrics *metrics.Metrics
-	Typing  *typing.Service
+	Broker   broker.Broker
+	Auth     *auth.Service
+	Chat     *chat.Service
+	Gateway  *gateway.Gateway
+	Metrics  *metrics.Metrics
+	Typing   *typing.Service
+	Presence *presence.Service
 }
 
 type options struct {
@@ -93,6 +96,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 	}, authSvc, a.Chat, a.Broker, log, a.Metrics)
 	a.Typing = typing.New(a.Chat, a.Broker, log, cfg.TypingTTL, cfg.TypingThrottle)
 	a.Gateway.Typing = a.Typing
+	a.Presence = presence.New(pool, a.Chat, a.Broker, log, presence.Config{AwayAfter: cfg.AwayAfter, Grace: cfg.PresenceGrace})
+	a.Gateway.Presence = a.Presence
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
@@ -103,6 +108,10 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 	mux.Handle("GET /v1/ws", a.Gateway)
 	authSvc.Routes(mux, authSvc.Middleware)
 	a.Chat.Routes(mux, authSvc.Middleware)
+	a.Presence.Routes(mux, authSvc.Middleware, func(r *http.Request) (uuid.UUID, bool) {
+		p, ok := auth.FromContext(r.Context())
+		return p.UserID, ok
+	})
 	a.handler = httpx.Middleware(log, mux)
 	return a, nil
 }
@@ -137,6 +146,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.draining.Store(true)
 	err := a.Gateway.Shutdown(ctx)
 	a.Typing.Close()
+	if perr := a.Presence.Close(ctx); perr != nil {
+		a.log.Warn("presence close", "err", perr)
+	}
 	_ = a.Broker.Close()
 	return err
 }

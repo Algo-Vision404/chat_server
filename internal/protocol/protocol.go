@@ -38,10 +38,10 @@ func StaleTimeout(watermarkInterval time.Duration) time.Duration {
 
 // Close codes in the private-use range.
 const (
-	CloseSlowConsumer  = 4000
-	CloseTokenExpired  = 4001
-	CloseShuttingDown  = 4002
-	CloseStale         = 4003
+	CloseSlowConsumer = 4000
+	CloseTokenExpired = 4001
+	CloseShuttingDown = 4002
+	CloseStale        = 4003
 )
 
 // Frame types.

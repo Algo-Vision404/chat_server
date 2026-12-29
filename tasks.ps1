@@ -17,6 +17,7 @@ switch ($Target) {
     'demo-receipts' { go run ./cmd/demo receipts }
     'demo-edits'    { go run ./cmd/demo edits }
     'demo-typing'   { go run ./cmd/demo typing }
+    'demo-presence' { go run ./cmd/demo presence }
     'loadtest'      { go run ./cmd/loadgen -users 500 -duration 60s }
     default         { throw "unknown target '$Target'" }
 }
