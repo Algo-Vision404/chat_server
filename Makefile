@@ -33,5 +33,8 @@ matrix:
 demo-recovery:
 	go run ./cmd/demorecovery
 
+demo-%:
+	go run ./cmd/demo $*
+
 loadtest:
 	go run ./cmd/loadgen -users 500 -duration 60s

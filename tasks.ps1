@@ -14,6 +14,7 @@ switch ($Target) {
     'test-crash'    { go test -count=1 -tags faultinject -run Crash -v ./test/crash/ }
     'matrix'        { ./scripts/faultmatrix.ps1 }
     'demo-recovery' { go run ./cmd/demorecovery }
+    'demo-receipts' { go run ./cmd/demo receipts }
     'loadtest'      { go run ./cmd/loadgen -users 500 -duration 60s }
     default         { throw "unknown target '$Target'" }
 }
