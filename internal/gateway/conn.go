@@ -41,10 +41,13 @@ type conn struct {
 	closeReason string
 	hard        atomic.Bool
 
-	// Owned by the connection's heartbeat goroutine (and run() before it
-	// starts): the last watermark sent per conversation.
+	// Guarded by hbMu (ready snapshot and node heartbeat): the last
+	// watermark sent per conversation, the snapshot counter, and whether
+	// ready has been queued (heartbeat frames must never precede it).
+	hbMu     sync.Mutex
 	lastSent map[uuid.UUID]int64
 	snapSeq  uint64
+	hbReady  bool
 }
 
 func (c *conn) pushLocked(f outFrame) bool {

@@ -77,6 +77,9 @@ type Gateway struct {
 	// before it starts refusing new ones.
 	opGate   sync.RWMutex
 	draining atomic.Bool
+
+	hbCancel context.CancelFunc
+	hbDone   chan struct{}
 }
 
 type userConns struct {
@@ -103,8 +106,12 @@ func New(cfg Config, a *auth.Service, c *chat.Service, b broker.Broker, log *slo
 	if cfg.SnapshotInterval < cfg.WatermarkInterval {
 		cfg.SnapshotInterval = protocol.DefaultSnapshotInterval
 	}
-	return &Gateway{cfg: cfg, auth: a, chat: c, broker: b, log: log, m: m,
-		users: map[uuid.UUID]*userConns{}, conns: map[*conn]struct{}{}}
+	g := &Gateway{cfg: cfg, auth: a, chat: c, broker: b, log: log, m: m,
+		users: map[uuid.UUID]*userConns{}, conns: map[*conn]struct{}{}, hbDone: make(chan struct{})}
+	hbCtx, cancel := context.WithCancel(context.Background())
+	g.hbCancel = cancel
+	go g.heartbeatLoop(hbCtx)
+	return g
 }
 
 // bearerFromSubprotocols finds "bearer.<token>" among offered subprotocols.
@@ -183,7 +190,7 @@ func (g *Gateway) run(c *conn) {
 
 	// ready is always the first frame. Live events published while it is
 	// being built are held by the start gate and follow it.
-	if err := g.sendSnapshot(c, protocol.TypeReady, true); err != nil {
+	if err := g.sendReady(c); err != nil {
 		g.log.Warn("ready snapshot failed; closing", "user_id", c.user, "err", err)
 		c.closeHard(websocket.StatusInternalError, "could not load conversations")
 	}
@@ -192,7 +199,7 @@ func (g *Gateway) run(c *conn) {
 		g.Presence.Connect(c.user, c.id)
 	}
 	go c.pingLoop()
-	go g.heartbeat(c)
+	// Watermarks and session checks come from the node-wide heartbeat.
 
 	g.readLoop(c)
 
@@ -257,55 +264,28 @@ func (g *Gateway) ConnCount() int {
 	return len(g.conns)
 }
 
-func (g *Gateway) heartbeat(c *conn) {
-	wm := time.NewTicker(g.cfg.WatermarkInterval)
-	defer wm.Stop()
-	sess := time.NewTicker(g.cfg.SessionCheck)
-	defer sess.Stop()
-	perFull := int((g.cfg.SnapshotInterval + g.cfg.WatermarkInterval - 1) / g.cfg.WatermarkInterval)
-	if perFull < 1 {
-		perFull = 1
-	}
-	tick := 0
-	for {
-		select {
-		case <-c.ctx.Done():
-			return
-		case <-wm.C:
-			tick++
-			if err := g.sendSnapshot(c, protocol.TypeWatermarks, tick%perFull == 0); err != nil {
-				g.log.Warn("watermarks failed", "user_id", c.user, "err", err)
-			}
-		case <-sess.C:
-			ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
-			ok, err := g.auth.SessionActive(ctx, c.principal.SessionID)
-			cancel()
-			if err == nil && !ok {
-				c.closeGraceful(protocol.CloseTokenExpired, "session expired or revoked")
-				return
-			}
-		}
-	}
-}
-
-// sendSnapshot reads watermarks from Postgres and queues them as one or
-// more pages. Full snapshots list every conversation; incremental ones list
-// only conversations whose last_seq differs from what this connection was
-// last told. A frame is always sent, even with no watermarks, so the client
-// can detect a stale connection.
-func (g *Gateway) sendSnapshot(c *conn, typ string, full bool) error {
+// sendReady reads the connection's watermarks and queues the ready
+// snapshot as its first frame.
+func (g *Gateway) sendReady(c *conn) error {
 	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
 	wms, err := g.chat.Watermarks(ctx, c.user)
 	cancel()
 	if err != nil {
-		if typ == protocol.TypeReady {
-			return err
-		}
-		// Keep the heartbeat alive; lastSent is unchanged, so the next
-		// successful tick reports whatever this one missed.
-		g.enqueueSnapshot(c, typ, false, []protocol.Watermark{})
-		return fmt.Errorf("read watermarks: %w", err)
+		return err
 	}
+	c.hbMu.Lock()
+	defer c.hbMu.Unlock()
+	c.applySnapshot(g, protocol.TypeReady, true, wms)
+	c.hbReady = true
+	return nil
+}
+
+// applySnapshot queues one watermark snapshot computed from wms (the
+// user's current watermarks, read from Postgres). Full snapshots list every
+// conversation; incremental ones only those whose last_seq differs from
+// what this connection was last told. A frame is always queued, even with
+// no entries. The caller holds c.hbMu.
+func (c *conn) applySnapshot(g *Gateway, typ string, full bool, wms []protocol.Watermark) {
 	list := make([]protocol.Watermark, 0, len(wms))
 	if full {
 		list = append(list, wms...)
@@ -321,9 +301,9 @@ func (g *Gateway) sendSnapshot(c *conn, typ string, full bool) error {
 		c.lastSent[w.ConversationID] = w.LastSeq
 	}
 	g.enqueueSnapshot(c, typ, full, list)
-	return nil
 }
 
+// enqueueSnapshot pages list into frames. The caller holds c.hbMu.
 func (g *Gateway) enqueueSnapshot(c *conn, typ string, full bool, list []protocol.Watermark) {
 	c.snapSeq++
 	id := fmt.Sprintf("%x-%x-%d", c.id, time.Now().UnixNano()&0xffffff, c.snapSeq)
@@ -367,6 +347,9 @@ func (g *Gateway) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		g.draining.Store(true)
 	}
+
+	g.hbCancel()
+	<-g.hbDone
 
 	g.mu.Lock()
 	conns := make([]*conn, 0, len(g.conns))

@@ -495,7 +495,8 @@ loop:
 				resp.Body.Close()
 				var parts []string
 				for _, line := range strings.Split(string(b), "\n") {
-					for _, p := range []string{"chat_publish_errors_total ", "chat_slow_consumer_disconnects_total ", "chat_dropped_frames_total "} {
+					for _, p := range []string{"chat_publish_errors_total ", "chat_slow_consumer_disconnects_total ", "chat_dropped_frames_total ",
+						"chat_heartbeat_db_queries_total ", "chat_heartbeat_tick_seconds_sum ", "chat_heartbeat_tick_seconds_count "} {
 						if strings.HasPrefix(line, p) {
 							parts = append(parts, strings.TrimSpace(line))
 						}

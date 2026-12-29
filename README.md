@@ -159,7 +159,7 @@ Ordering and idempotency are enforced in the database:
 |---|---|
 | `ready` | First frame on every connection: a full snapshot of `{conversation_id, last_seq}` for current memberships |
 | `watermarks` | Every **15 s**, even when empty, listing conversations whose `last_seq` changed; a **full snapshot every 60 s** |
-| Source | Always read from Postgres, never inferred from broker traffic |
+| Source | Always read from Postgres, never inferred from broker traffic. One node-wide loop reads every connected user's watermarks in batched queries (one per 1,000 users per tick), so idle connections do not add database round trips |
 | Paging | At most **100** entries per frame, with `snapshot_id`, zero-based `page` and `has_more`; pages from different snapshots are never combined |
 | Client check | `server_last_seq > cursor`, or a live `seq > cursor + 1`, triggers a sync (coalesced and rate limited); an unknown conversation syncs from 0 |
 | Stale connection | No application frame for **2.5×** the interval (37.5 s) → reconnect with exponential backoff and jitter |
@@ -351,6 +351,7 @@ All tests run against real Postgres, each on its own scratch database, and pass 
 | Stale connection, removal, deletion, 250-conversation paging | `internal/client` |
 | Process killed at each send point; 5 random SIGKILLs under load | `test/crash` |
 | Slow consumers, rate limits, oversized frames | `internal/gateway/limits_test.go` |
+| Heartbeat queries stay constant as connections grow; revoked sessions are closed | `internal/gateway/heartbeat_test.go` |
 | Graceful shutdown keeps every committed message's ACK | `internal/app/observability_test.go` |
 | Metrics and trace propagation | `internal/app/observability_test.go` |
 | Two nodes over Redis | `internal/broker/redisbroker/multinode_test.go` |
@@ -378,7 +379,7 @@ From [`cmd/loadgen`](cmd/loadgen/main.go). Users are in groups of 5 and send mix
 |---|---|---|---|---|
 | 500 users, 1 node, DB pool 32 | 500 | 245 | 36 / 112 ms | ✅ |
 | 500 users, 2 nodes + Redis | 500 | 242 | 61 / 181 ms | ✅ |
-| 3,000 mostly idle users | 3,000 | 147 | 26 / 91 ms | ✅ |
+| 3,000 mostly idle users (batched heartbeat) | 3,000 | 151 | 20 / 51 ms | ✅ |
 | Saturation (1,000 msg/s offered) | 1,000 | 311 | 1.4 / 4.3 s | ✅ no errors or drops |
 
 These numbers come from one Windows machine, with Postgres in Docker and the load generator in the same process as the server, and every commit durable before the ACK. They are best used to compare changes over time. Details and findings, including pool sizing and pipelined fan-out, are in [docs/load-baseline.md](docs/load-baseline.md).

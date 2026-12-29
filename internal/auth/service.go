@@ -264,6 +264,33 @@ func (s *Service) SessionActive(ctx context.Context, sessionID uuid.UUID) (bool,
 	return ok, err
 }
 
+// ActiveSessions returns which of the given sessions are still valid, in
+// one round trip (used by the node-wide heartbeat).
+func (s *Service) ActiveSessions(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := make(map[uuid.UUID]bool, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	strs := make([]string, len(ids))
+	for i, id := range ids {
+		strs[i] = id.String()
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id FROM sessions
+		WHERE id = ANY($1::uuid[]) AND revoked_at IS NULL AND access_expires_at > $2`, strs, s.now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 func (s *Service) LookupUser(ctx context.Context, username string) (User, error) {
 	var u User
 	err := s.pool.QueryRow(ctx, `SELECT id, username FROM users WHERE lower(username) = lower($1)`, username).Scan(&u.ID, &u.Username)

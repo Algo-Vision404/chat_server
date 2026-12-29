@@ -23,6 +23,8 @@ type Metrics struct {
 	QueueDepth       prometheus.Histogram
 	RateLimited      *prometheus.CounterVec
 	FramesIn         *prometheus.CounterVec
+	HeartbeatQueries prometheus.Counter
+	HeartbeatTick    prometheus.Histogram
 }
 
 func New() *Metrics {
@@ -51,10 +53,16 @@ func New() *Metrics {
 			Name: "chat_rate_limited_total", Help: "Requests rejected by rate limiting."}, []string{"scope"}),
 		FramesIn: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "chat_ws_frames_in_total", Help: "Client frames received, by type."}, []string{"type"}),
+		HeartbeatQueries: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "chat_heartbeat_db_queries_total", Help: "Database queries issued by the node-wide heartbeat (batched across connections)."}),
+		HeartbeatTick: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "chat_heartbeat_tick_seconds", Help: "Time to read watermarks and queue frames for all connections.",
+			Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5}}),
 	}
 	m.Registry.MustRegister(
 		m.Connections, m.ConnectionsTotal, m.SendLatency, m.SyncEvents, m.PublishErrors,
 		m.DroppedFrames, m.SlowConsumers, m.QueueDepth, m.RateLimited, m.FramesIn,
+		m.HeartbeatQueries, m.HeartbeatTick,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
 	return m

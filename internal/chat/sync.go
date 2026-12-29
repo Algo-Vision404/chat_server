@@ -161,6 +161,34 @@ func (s *Service) Watermarks(ctx context.Context, user uuid.UUID) ([]protocol.Wa
 	})
 }
 
+// WatermarksForUsers is Watermarks for many users in one round trip. It
+// lets one heartbeat per node serve every connection with a single query
+// instead of one query per connection. Users without memberships are
+// absent from the map.
+func (s *Service) WatermarksForUsers(ctx context.Context, users []uuid.UUID) (map[uuid.UUID][]protocol.Watermark, error) {
+	out := make(map[uuid.UUID][]protocol.Watermark, len(users))
+	if len(users) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT m.user_id, c.id, c.last_seq FROM members m
+		JOIN conversations c ON c.id = m.conversation_id
+		WHERE m.user_id = ANY($1::uuid[]) AND m.left_at IS NULL AND c.deleted_at IS NULL
+		ORDER BY m.user_id, c.id`, uuidStrings(users))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u uuid.UUID
+		var w protocol.Watermark
+		if err := rows.Scan(&u, &w.ConversationID, &w.LastSeq); err != nil {
+			return nil, err
+		}
+		out[u] = append(out[u], w)
+	}
+	return out, rows.Err()
+}
+
 // CoMembers returns every user who shares at least one live conversation
 // with user (excluding user) and is not separated from them by a block in
 // either direction. This is the presence audience. Membership requires the

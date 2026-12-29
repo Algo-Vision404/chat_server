@@ -24,6 +24,7 @@ One Windows machine with 12 logical CPUs. Postgres 16 and Redis 7 run in Docker 
 | C. Two nodes over Redis | `-users 500 -duration 60s -nodes 2 -db-pool 16` | 500 | 242 | 969 | 61 / 181 / 300 ms | ok |
 | D. Saturation | `-users 1000 -rate 1 -duration 30s -db-pool 32` | 1000 | 311 (1000 offered) | 1243 | 1444 / 4301 / 5480 ms | ok |
 | E. Many connections | `-users 3000 -rate 0.05 -duration 30s -db-pool 32` | 3000 | 147 | 587 | 26 / 91 / 154 ms | ok |
+| E2. Same, batched heartbeat | `-users 3000 -rate 0.05 -duration 45s -db-pool 32` | 3000 | 151 | 602 | **20 / 51 / 75 ms** | ok |
 
 Send-to-recipient latency tracks ACK latency within a millisecond in every run, because the event is published before the ACK is written. No run had reconnects, send errors or server-side drops. Run C detected 0 client gaps with pipelined publishing. An earlier, unpipelined run detected 4; see below.
 
@@ -33,7 +34,8 @@ Send-to-recipient latency tracks ACK latency within a millisecond in every run, 
 2. **Multi-node fan-out was pipelined (run C).** The first two-node run had p50 135 ms. The live publish happens before the ACK and went to each recipient's user topic sequentially, one Redis round trip per member. Adding `broker.MultiPublisher` and a Redis pipeline sends the whole fan-out in one round trip: p50 135 to 61 ms, p95 390 to 181 ms.
 3. **Cross-node ordering is restored by the client.** Two nodes publish to Redis independently, so a recipient can see seq N+1 before seq N. The unpipelined two-node run detected 4 such gaps, and each was resolved by a sync. Postgres stayed gapless and every client converged. This is the designed behaviour: order comes from `seq`, not from the transport.
 4. **Saturation on this machine is about 450 write transactions per second (run D):** about 310 messages plus 140 receipts. The bound is Postgres commit throughput in Docker on Windows. Even past saturation there were no errors or drops, and clients converged within 3 s of stopping.
-5. **Connections are cheap (run E).** 3,000 held connections, plus their 3,000 clients in the same process, used about 393 MiB of heap and 18,000 goroutines, about three per side per connection.
+5. **The heartbeat no longer costs a query per connection (E to E2).** Originally each connection read its own watermarks and checked its own session every 15 s, about 400 queries every 15 s for 3,000 idle users. A single node-wide loop now reads watermarks for all connected users with one query per 1,000 users, and checks all sessions the same way: 24 heartbeat queries in the whole 45 s run, with an average tick of 120 ms for 3,000 users. Send latency fell from p50 26 to 20 ms and p99 154 to 75 ms, and there is one goroutine fewer per connection. The heartbeat contract is unchanged.
+6. **Connections are cheap (run E).** 3,000 held connections, plus their 3,000 clients in the same process, used about 393 MiB of heap and 18,000 goroutines, about three per side per connection.
 
 ## Next levers (not implemented)
 
