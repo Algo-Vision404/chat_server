@@ -10,8 +10,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"chatserver/internal/fault"
 	"chatserver/internal/protocol"
+	"chatserver/internal/telemetry"
 )
 
 // ErrSimulatedCrash is returned only by fault-injection builds to model a
@@ -69,7 +74,16 @@ func validClientMsgID(id string) bool {
 // Concurrent retries of the same client_msg_id serialize on the
 // conversation lock, so the second one finds the first's row and returns
 // its original seq instead of allocating a new one.
-func (s *Service) Send(ctx context.Context, sender, conv uuid.UUID, clientMsgID, body string) (SendResult, error) {
+func (s *Service) Send(ctx context.Context, sender, conv uuid.UUID, clientMsgID, body string) (res SendResult, err error) {
+	ctx, span := telemetry.Tracer().Start(ctx, "chat.send", trace.WithAttributes(
+		attribute.String("conversation_id", conv.String()), attribute.String("client_msg_id", clientMsgID)))
+	defer func() {
+		span.SetAttributes(attribute.Int64("seq", res.Seq), attribute.Bool("duplicate", res.Duplicate))
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
 	if !validClientMsgID(clientMsgID) {
 		return SendResult{}, badRequest("client_msg_id must be 1-64 printable ASCII characters")
 	}

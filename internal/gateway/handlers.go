@@ -7,11 +7,15 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"chatserver/internal/chat"
 	"chatserver/internal/fault"
 	"chatserver/internal/httpx"
 	"chatserver/internal/protocol"
+	"chatserver/internal/telemetry"
 )
 
 func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }
@@ -61,10 +65,14 @@ func errorFrame(err error, f protocol.ClientFrame) protocol.Error {
 	return e
 }
 
-func (g *Gateway) fail(c *conn, f protocol.ClientFrame, err error) {
+func (g *Gateway) fail(ctx context.Context, c *conn, f protocol.ClientFrame, err error) {
 	ef := errorFrame(err, f)
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(attribute.String("error.code", ef.Code))
 	if ef.Code == protocol.ErrInternal {
-		g.log.Error("frame handler failed", "type", f.Type, "user_id", c.user, "err", err)
+		span.SetStatus(codes.Error, err.Error())
+		g.log.Error("frame handler failed", "type", f.Type, "user_id", c.user, "conn_id", c.id,
+			"trace_id", telemetry.TraceID(ctx), "err", err)
 	}
 	c.send(ef)
 }
@@ -121,6 +129,11 @@ func (g *Gateway) dispatch(c *conn, f protocol.ClientFrame) {
 	// runs to completion even if the client disconnects.
 	ctx, cancel := context.WithTimeout(context.Background(), handlerTimeout)
 	defer cancel()
+	ctx, span := telemetry.Tracer().Start(ctx, "ws."+f.Type, trace.WithSpanKind(trace.SpanKindServer),
+		trace.WithAttributes(attribute.String("user_id", c.user.String()),
+			attribute.String("conversation_id", f.ConversationID.String()),
+			attribute.Int64("conn_id", int64(c.id))))
+	defer span.End()
 
 	switch f.Type {
 	case protocol.TypeSend:
@@ -129,19 +142,19 @@ func (g *Gateway) dispatch(c *conn, f protocol.ClientFrame) {
 		g.handleSync(ctx, c, f)
 	case protocol.TypeEdit:
 		res, err := g.chat.Edit(ctx, c.user, f.ConversationID, f.MessageID, f.Body)
-		g.mutationAck(c, f, res, err)
+		g.mutationAck(ctx, c, f, res, err)
 	case protocol.TypeDelete:
 		res, err := g.chat.Delete(ctx, c.user, f.ConversationID, f.MessageID)
-		g.mutationAck(c, f, res, err)
+		g.mutationAck(ctx, c, f, res, err)
 	case protocol.TypeReceipt:
 		res, err := g.chat.Receipt(ctx, c.user, f.ConversationID, f.MessageID, f.Kind)
-		g.mutationAck(c, f, res, err)
+		g.mutationAck(ctx, c, f, res, err)
 	case protocol.TypeTyping:
 		if g.Typing == nil {
 			return
 		}
 		if err := g.Typing.Handle(ctx, c.user, f.ConversationID, f.State); err != nil {
-			g.fail(c, f, err)
+			g.fail(ctx, c, f, err)
 		}
 		if g.Presence != nil {
 			g.Presence.Activity(c.user, c.id)
@@ -158,7 +171,7 @@ func (g *Gateway) handleSend(ctx context.Context, c *conn, f protocol.ClientFram
 		return // fault injection: behave as if the process died after commit
 	}
 	if err != nil {
-		g.fail(c, f, err)
+		g.fail(ctx, c, f, err)
 		return
 	}
 	if g.Presence != nil {
@@ -177,7 +190,7 @@ func (g *Gateway) handleSend(ctx context.Context, c *conn, f protocol.ClientFram
 func (g *Gateway) handleSync(ctx context.Context, c *conn, f protocol.ClientFrame) {
 	page, err := g.chat.Sync(ctx, c.user, f.ConversationID, f.AfterSeq, f.Limit)
 	if err != nil {
-		g.fail(c, f, err)
+		g.fail(ctx, c, f, err)
 		return
 	}
 	g.m.SyncEvents.Observe(float64(len(page.Events)))
@@ -185,9 +198,9 @@ func (g *Gateway) handleSync(ctx context.Context, c *conn, f protocol.ClientFram
 		Events: page.Events, HasMore: page.HasMore, LastSeq: page.LastSeq})
 }
 
-func (g *Gateway) mutationAck(c *conn, f protocol.ClientFrame, res chat.MutationResult, err error) {
+func (g *Gateway) mutationAck(ctx context.Context, c *conn, f protocol.ClientFrame, res chat.MutationResult, err error) {
 	if err != nil {
-		g.fail(c, f, err)
+		g.fail(ctx, c, f, err)
 		return
 	}
 	if g.Presence != nil {

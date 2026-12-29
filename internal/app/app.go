@@ -151,6 +151,9 @@ func (a *App) readyz(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
+// MarkDraining makes /readyz report 503 before the listener closes.
+func (a *App) MarkDraining() { a.draining.Store(true) }
+
 // Shutdown marks the app as draining, then drains WebSocket connections:
 // in-flight frame handlers finish and their ACKs are flushed before each
 // connection is closed.

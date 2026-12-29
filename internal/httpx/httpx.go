@@ -12,6 +12,14 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
+	"chatserver/internal/telemetry"
 )
 
 // Error is an error with an HTTP status and a stable machine-readable code.
@@ -115,7 +123,10 @@ func (s *statusRecorder) WriteHeader(code int) {
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // Middleware assigns a request ID (honoring a well-formed X-Request-ID),
-// attaches a request-scoped logger, and logs each request.
+// starts a trace span (continuing an incoming W3C traceparent), attaches a
+// request-scoped logger carrying request_id and trace_id, and logs each
+// request. WebSocket upgrades get no HTTP span: the handler lives as long
+// as the connection, so the gateway traces individual frames instead.
 func Middleware(base *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Request-ID")
@@ -123,12 +134,31 @@ func Middleware(base *slog.Logger, next http.Handler) http.Handler {
 			id = newID()
 		}
 		w.Header().Set("X-Request-ID", id)
-		l := base.With("request_id", id)
 		ctx := context.WithValue(r.Context(), keyRequestID, id)
+
+		var span trace.Span
+		if r.URL.Path != "/v1/ws" {
+			ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(r.Header))
+			ctx, span = telemetry.Tracer().Start(ctx, r.Method+" "+r.URL.Path,
+				trace.WithSpanKind(trace.SpanKindServer),
+				trace.WithAttributes(attribute.String("http.method", r.Method),
+					attribute.String("url.path", r.URL.Path), attribute.String("request_id", id)))
+			defer span.End()
+		}
+		l := base.With("request_id", id)
+		if tid := telemetry.TraceID(ctx); tid != "" {
+			l = l.With("trace_id", tid)
+		}
 		ctx = WithLogger(ctx, l)
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(rec, r.WithContext(ctx))
+		if span != nil {
+			span.SetAttributes(attribute.Int("http.status_code", rec.status))
+			if rec.status >= 500 {
+				span.SetStatus(codes.Error, http.StatusText(rec.status))
+			}
+		}
 		l.Debug("http request", "method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", time.Since(start).Milliseconds())
 	})
 }

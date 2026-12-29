@@ -17,6 +17,7 @@ import (
 	"chatserver/internal/app"
 	"chatserver/internal/config"
 	"chatserver/internal/db"
+	"chatserver/internal/telemetry"
 )
 
 func main() {
@@ -47,6 +48,14 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	var flushTraces func(context.Context) error
+	if cfg.OTelStdout {
+		// Spans go to stdout; logs stay on stderr.
+		if flushTraces, err = telemetry.SetupStdout(os.Stdout); err != nil {
+			return err
+		}
+	}
 
 	if cfg.AutoMigrate {
 		if err := db.MigrateUp(cfg.DatabaseURL); err != nil {
@@ -86,12 +95,20 @@ func run() error {
 	log.Info("shutting down", "timeout", cfg.ShutdownTimeout)
 	sctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	// Stop accepting new HTTP connections first, then drain WebSockets.
+	// 1. Report not-ready so load balancers stop routing here.
+	// 2. Stop accepting HTTP connections and finish in-flight REST calls.
+	// 3. Drain WebSockets: in-flight frames finish, their ACKs are flushed,
+	//    then each connection closes with 4002 so clients reconnect.
+	// 4. Persist presence, close the broker, flush traces, close the pool.
+	a.MarkDraining()
 	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		log.Warn("http shutdown", "err", err)
 	}
 	if err := a.Shutdown(sctx); err != nil {
 		log.Warn("app shutdown", "err", err)
+	}
+	if flushTraces != nil {
+		_ = flushTraces(sctx)
 	}
 	log.Info("shutdown complete")
 	return nil
