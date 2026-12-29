@@ -15,6 +15,7 @@ switch ($Target) {
     'matrix'        { ./scripts/faultmatrix.ps1 }
     'demo-recovery' { go run ./cmd/demorecovery }
     'demo-receipts' { go run ./cmd/demo receipts }
+    'demo-edits'    { go run ./cmd/demo edits }
     'loadtest'      { go run ./cmd/loadgen -users 500 -duration 60s }
     default         { throw "unknown target '$Target'" }
 }
