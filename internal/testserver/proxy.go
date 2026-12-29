@@ -61,6 +61,12 @@ func (p *Proxy) accept() {
 			c.Close()
 			continue
 		}
+		// Keep the proxy's receive window small so that, once frozen, the
+		// server's socket fills quickly on every OS (Linux autotunes
+		// loopback buffers to several MB).
+		if tc, ok := up.(*net.TCPConn); ok {
+			_ = tc.SetReadBuffer(16 << 10)
+		}
 		pc := &proxyConn{client: c, upstream: up}
 		p.mu.Lock()
 		p.conns = append(p.conns, pc)

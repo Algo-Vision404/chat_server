@@ -184,16 +184,22 @@ func TestSlowConsumerDroppedWithoutBlockingOthers(t *testing.T) {
 	}
 
 	proxy.FreezeAll() // bob stops reading
-	const n = 600
+	// How much data it takes to fill the kernel buffers between the server
+	// and a stalled reader depends on the OS (Linux autotunes loopback
+	// buffers to several MB), so keep sending until the server gives up on
+	// bob, with a generous cap.
+	const maxSends = 4000
 	body := strings.Repeat("y", 3900)
 	var worst time.Duration
 	var last int64
-	for i := 0; i < n; i++ {
+	n := 0
+	for n < maxSends && s.App.Gateway.ConnCount() == 2 {
 		start := time.Now()
 		r, err := s.App.Chat.Send(context.Background(), a.ID, g.ID, uuid.NewString(), body)
 		if err != nil {
 			t.Fatal(err)
 		}
+		n++
 		last = r.Seq
 		if d := time.Since(start); d > worst {
 			worst = d
@@ -206,10 +212,11 @@ func TestSlowConsumerDroppedWithoutBlockingOthers(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for s.App.Gateway.ConnCount() != 1 {
 		if time.Now().After(deadline) {
-			t.Fatalf("slow consumer not disconnected; conns=%d", s.App.Gateway.ConnCount())
+			t.Fatalf("slow consumer not disconnected after %d sends (~%d KiB); conns=%d", n, n*len(body)/1024, s.App.Gateway.ConnCount())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	t.Logf("stalled reader disconnected after %d sends (~%d KiB)", n, n*len(body)/1024)
 	if v := promtest.ToFloat64(s.App.Metrics.SlowConsumers); v != 1 {
 		t.Fatalf("slow consumer metric = %v", v)
 	}
