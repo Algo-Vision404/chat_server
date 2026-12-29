@@ -126,7 +126,10 @@ func (c *conn) beginCloseLocked(code websocket.StatusCode, reason string, hard b
 	c.closeCode, c.closeReason = code, reason
 	if hard {
 		c.hard.Store(true)
+		// Try to deliver the close reason, but a stalled peer may never
+		// accept it: cap the handshake and then drop the socket.
 		go c.ws.Close(code, reason)
+		time.AfterFunc(time.Second, func() { c.ws.CloseNow() })
 	}
 	close(c.out)
 }

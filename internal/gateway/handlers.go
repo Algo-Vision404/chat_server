@@ -69,16 +69,26 @@ func (g *Gateway) fail(c *conn, f protocol.ClientFrame, err error) {
 	c.send(ef)
 }
 
-// rateLimited reports (and answers) frames over the per-user budget.
+// rateLimited reports (and answers) frames over the user's budget. Sends
+// and other mutations share UserLimiter (also used by REST); sync and
+// typing have separate budgets so recovery and keystrokes cannot starve
+// sending.
 func (g *Gateway) rateLimited(c *conn, f protocol.ClientFrame) bool {
-	if g.UserLimiter == nil {
+	lim, scope := g.UserLimiter, "ws_mutation"
+	switch f.Type {
+	case protocol.TypeSync:
+		lim, scope = g.SyncLimiter, "ws_sync"
+	case protocol.TypeTyping:
+		lim, scope = g.TypingLimiter, "ws_typing"
+	}
+	if lim == nil {
 		return false
 	}
-	ok, retry := g.UserLimiter.Allow(c.user.String())
+	ok, retry := lim.Allow(c.user.String())
 	if ok {
 		return false
 	}
-	g.m.RateLimited.WithLabelValues("ws_frame").Inc()
+	g.m.RateLimited.WithLabelValues(scope).Inc()
 	if f.Type == protocol.TypeTyping {
 		return true // ephemeral; drop silently
 	}

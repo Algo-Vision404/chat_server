@@ -19,6 +19,7 @@ import (
 	"chatserver/internal/httpx"
 	"chatserver/internal/metrics"
 	"chatserver/internal/presence"
+	"chatserver/internal/ratelimit"
 	"chatserver/internal/typing"
 )
 
@@ -99,6 +100,17 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 	a.Presence = presence.New(pool, a.Chat, a.Broker, log, presence.Config{AwayAfter: cfg.AwayAfter, Grace: cfg.PresenceGrace})
 	a.Gateway.Presence = a.Presence
 
+	// One per-user budget covers mutations over both REST and WebSocket.
+	userLim := ratelimit.New(cfg.RateUserPerSec, cfg.RateUserBurst)
+	a.Gateway.UserLimiter = userLim
+	a.Gateway.SyncLimiter = ratelimit.New(cfg.RateSyncPerSec, cfg.RateSyncBurst)
+	a.Gateway.TypingLimiter = ratelimit.New(cfg.RateTypingPerSec, cfg.RateTypingBurst)
+	ipLim := ratelimit.New(cfg.RateIPPerSec, cfg.RateIPBurst)
+	authLim := ratelimit.New(cfg.RateAuthPerSec, cfg.RateAuthBurst)
+	protect := func(h http.Handler) http.Handler {
+		return authSvc.Middleware(limitUser(userLim, a.Metrics, h))
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
 	mux.HandleFunc("GET /readyz", a.readyz)
@@ -106,13 +118,13 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 		mux.Handle("GET /metrics", a.Metrics.Handler())
 	}
 	mux.Handle("GET /v1/ws", a.Gateway)
-	authSvc.Routes(mux, authSvc.Middleware)
-	a.Chat.Routes(mux, authSvc.Middleware)
-	a.Presence.Routes(mux, authSvc.Middleware, func(r *http.Request) (uuid.UUID, bool) {
+	authSvc.Routes(mux, protect)
+	a.Chat.Routes(mux, protect)
+	a.Presence.Routes(mux, protect, func(r *http.Request) (uuid.UUID, bool) {
 		p, ok := auth.FromContext(r.Context())
 		return p.UserID, ok
 	})
-	a.handler = httpx.Middleware(log, mux)
+	a.handler = httpx.Middleware(log, limitIP(ipLim, authLim, a.Metrics, mux))
 	return a, nil
 }
 

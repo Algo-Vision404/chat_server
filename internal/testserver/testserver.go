@@ -44,6 +44,13 @@ func Config() config.Config {
 	c.WatermarkInterval = 200 * time.Millisecond
 	c.SnapshotInterval = 600 * time.Millisecond
 	c.LogLevel = "error"
+	// Tests drive traffic far faster than a person; rate-limit tests set
+	// their own low limits.
+	c.RateUserPerSec, c.RateUserBurst = 10000, 10000
+	c.RateIPPerSec, c.RateIPBurst = 10000, 10000
+	c.RateAuthPerSec, c.RateAuthBurst = 10000, 10000
+	c.RateSyncPerSec, c.RateSyncBurst = 10000, 10000
+	c.RateTypingPerSec, c.RateTypingBurst = 10000, 10000
 	return c
 }
 
@@ -146,7 +153,21 @@ func (s *Server) Dial(token string) *Conn {
 	return c
 }
 
+// DialURL connects to an alternative endpoint (e.g. a Proxy).
+func (s *Server) DialURL(url, token string) *Conn {
+	s.T.Helper()
+	c, err := s.tryDialURL(url, DialOptions(token))
+	if err != nil {
+		s.T.Fatalf("dial %s: %v", url, err)
+	}
+	return c
+}
+
 func (s *Server) TryDial(opts *websocket.DialOptions) (*Conn, error) {
+	return s.tryDialURL(s.WSURL, opts)
+}
+
+func (s *Server) tryDialURL(url string, opts *websocket.DialOptions) (*Conn, error) {
 	pings := make(chan []byte, 64)
 	opts.OnPingReceived = func(_ context.Context, p []byte) bool {
 		select {
@@ -157,7 +178,7 @@ func (s *Server) TryDial(opts *websocket.DialOptions) (*Conn, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ws, resp, err := websocket.Dial(ctx, s.WSURL, opts)
+	ws, resp, err := websocket.Dial(ctx, url, opts)
 	if err != nil {
 		if resp != nil {
 			return nil, fmt.Errorf("%w (status %d)", err, resp.StatusCode)

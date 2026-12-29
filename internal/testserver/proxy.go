@@ -26,17 +26,28 @@ type proxyConn struct {
 	frozen           atomic.Bool
 }
 
-// NewProxy proxies to the server's listener. WSURL is the proxied endpoint.
+// NewProxy proxies to the server's listener and returns the proxied
+// WebSocket URL.
 func (s *Server) NewProxy(t testing.TB) (*Proxy, string) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	p, url, err := StartProxy(s.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &Proxy{ln: ln, target: strings.TrimPrefix(s.URL, "http://")}
-	go p.accept()
 	t.Cleanup(p.Close)
-	return p, "ws://" + ln.Addr().String() + "/v1/ws"
+	return p, url
+}
+
+// StartProxy proxies to an http://host:port base URL (usable outside
+// tests, e.g. demos).
+func StartProxy(baseURL string) (*Proxy, string, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", err
+	}
+	p := &Proxy{ln: ln, target: strings.TrimPrefix(baseURL, "http://")}
+	go p.accept()
+	return p, "ws://" + ln.Addr().String() + "/v1/ws", nil
 }
 
 func (p *Proxy) accept() {

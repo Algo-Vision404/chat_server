@@ -38,16 +38,20 @@ type Config struct {
 	TypingThrottle time.Duration
 
 	// Limits and backpressure.
-	MaxFrameBytes  int64
-	MaxBodyChars   int
-	OutboundQueue  int
-	WriteTimeout   time.Duration
-	RateUserPerSec float64
-	RateUserBurst  int
-	RateIPPerSec   float64
-	RateIPBurst    int
-	RateAuthPerSec float64
-	RateAuthBurst  int
+	MaxFrameBytes    int64
+	MaxBodyChars     int
+	OutboundQueue    int
+	WriteTimeout     time.Duration
+	RateUserPerSec   float64
+	RateUserBurst    int
+	RateIPPerSec     float64
+	RateIPBurst      int
+	RateAuthPerSec   float64
+	RateAuthBurst    int
+	RateSyncPerSec   float64
+	RateSyncBurst    int
+	RateTypingPerSec float64
+	RateTypingBurst  int
 
 	ShutdownTimeout time.Duration
 	OTelStdout      bool
@@ -83,6 +87,10 @@ func Default() Config {
 		RateIPBurst:       100,
 		RateAuthPerSec:    1,
 		RateAuthBurst:     10,
+		RateSyncPerSec:    100,
+		RateSyncBurst:     300,
+		RateTypingPerSec:  10,
+		RateTypingBurst:   20,
 		ShutdownTimeout:   15 * time.Second,
 		MetricsEnabled:    true,
 	}
@@ -159,6 +167,10 @@ func FromEnv() (Config, error) {
 	integer("CHAT_RATE_USER_BURST", &c.RateUserBurst)
 	integer("CHAT_RATE_IP_BURST", &c.RateIPBurst)
 	integer("CHAT_RATE_AUTH_BURST", &c.RateAuthBurst)
+	integer("CHAT_RATE_SYNC_BURST", &c.RateSyncBurst)
+	integer("CHAT_RATE_TYPING_BURST", &c.RateTypingBurst)
+	float("CHAT_RATE_SYNC_PER_SEC", &c.RateSyncPerSec)
+	float("CHAT_RATE_TYPING_PER_SEC", &c.RateTypingPerSec)
 	float("CHAT_RATE_USER_PER_SEC", &c.RateUserPerSec)
 	float("CHAT_RATE_IP_PER_SEC", &c.RateIPPerSec)
 	float("CHAT_RATE_AUTH_PER_SEC", &c.RateAuthPerSec)

@@ -18,6 +18,7 @@ switch ($Target) {
     'demo-edits'    { go run ./cmd/demo edits }
     'demo-typing'   { go run ./cmd/demo typing }
     'demo-presence' { go run ./cmd/demo presence }
+    'demo-limits'   { go run ./cmd/demo limits }
     'loadtest'      { go run ./cmd/loadgen -users 500 -duration 60s }
     default         { throw "unknown target '$Target'" }
 }

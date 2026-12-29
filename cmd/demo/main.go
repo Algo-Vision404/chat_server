@@ -15,6 +15,7 @@ var scenarios = map[string]func() error{
 	"edits":    demoEdits,
 	"typing":   demoTyping,
 	"presence": demoPresence,
+	"limits":   demoLimits,
 }
 
 func main() {

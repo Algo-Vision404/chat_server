@@ -59,10 +59,12 @@ type Gateway struct {
 	log    *slog.Logger
 	m      *metrics.Metrics
 
-	Presence    Presence
-	Typing      Typing
-	UserLimiter Limiter // per-user limit on mutating frames
-	IPLimiter   Limiter // per-IP limit on handshakes
+	Presence      Presence
+	Typing        Typing
+	UserLimiter   Limiter // per-user limit on send/edit/delete/receipt (shared with REST)
+	SyncLimiter   Limiter // per-user limit on sync requests
+	TypingLimiter Limiter // per-user limit on typing frames (excess dropped silently)
+	IPLimiter     Limiter // optional per-IP limit on handshakes
 
 	mu      sync.Mutex
 	closing bool
