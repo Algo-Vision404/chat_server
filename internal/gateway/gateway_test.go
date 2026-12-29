@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"net/http"
 	"strconv"
@@ -57,10 +58,10 @@ func flatten(pages []protocol.WatermarkFrame) map[uuid.UUID]int64 {
 func TestReadyIsFirstFrameAndMatchesDB(t *testing.T) {
 	s := testserver.Start(t, nil)
 	a, b := s.Signup("alice"), s.Signup("bob")
-	if _, _, err := s.App.Chat.CreateDM(context.Background(), a.ID, b.ID); err != nil {
+	if _, _, err := testutil.DM(context.Background(), s.App.Chat, a.ID, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.App.Chat.CreateGroup(context.Background(), a.ID, "team", []uuid.UUID{b.ID}); err != nil {
+	if _, err := testutil.Group(context.Background(), s.App.Chat, a.ID, "team", []uuid.UUID{b.ID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +129,7 @@ func TestWatermarkPagination250(t *testing.T) {
 func TestEmptyWatermarkFramesEveryInterval(t *testing.T) {
 	s := testserver.Start(t, nil)
 	a, b := s.Signup("alice"), s.Signup("bob")
-	if _, _, err := s.App.Chat.CreateDM(context.Background(), a.ID, b.ID); err != nil {
+	if _, _, err := testutil.DM(context.Background(), s.App.Chat, a.ID, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	c := s.Dial(a.Token)
@@ -169,11 +170,11 @@ func f2s(wf protocol.WatermarkFrame) string { return strconv.Itoa(len(wf.Waterma
 func TestIncrementalWatermarksReadFromPostgres(t *testing.T) {
 	s := testserver.Start(t, func(c *config.Config) { c.SnapshotInterval = time.Hour })
 	a, b := s.Signup("alice"), s.Signup("bob")
-	dm, _, err := s.App.Chat.CreateDM(context.Background(), a.ID, b.ID)
+	dm, _, err := testutil.DM(context.Background(), s.App.Chat, a.ID, b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := s.App.Chat.CreateGroup(context.Background(), a.ID, "quiet", nil)
+	other, err := testutil.Group(context.Background(), s.App.Chat, a.ID, "quiet", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func TestIncrementalWatermarksReadFromPostgres(t *testing.T) {
 func TestRemovedMembershipDisappearsFromWatermarks(t *testing.T) {
 	s := testserver.Start(t, nil)
 	owner, m := s.Signup("owner"), s.Signup("member")
-	g, err := s.App.Chat.CreateGroup(context.Background(), owner.ID, "team", []uuid.UUID{m.ID})
+	g, err := testutil.Group(context.Background(), s.App.Chat, owner.ID, "team", []uuid.UUID{m.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

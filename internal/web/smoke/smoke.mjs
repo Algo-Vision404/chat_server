@@ -51,12 +51,17 @@ try {
   const a = await post("/v1/auth/signup", { username: "alice_" + suffix, password: "password123" });
   const b = await post("/v1/auth/signup", { username: "bob_" + suffix, password: "password123" });
   check(a.status === 201 && b.status === 201, "signup over REST");
-  const dm = await post("/v1/conversations/dm", { user_id: b.data.user.id }, a.data.access_token);
-  check(dm.status === 201, "create DM over REST");
-  const conv = dm.data.id;
 
   const bob = makeUser(b.data);
   await waitFor(() => bob.readies === 1, "bob ready");
+  const dm = await post("/v1/conversations/dm", { user_id: b.data.user.id }, a.data.access_token);
+  check(dm.status === 201 && dm.data.members.length === 1 && dm.data.invited.length === 1, "create DM over REST (bob is only invited)");
+  const conv = dm.data.id;
+  const inv = await waitFor(() => bob.frames.find((f) => f.type === "invitation" && f.conversation_id === conv), "invitation frame");
+  check(inv.invited_by === a.data.user.id, "bob receives the invitation live");
+  const acc = await post(`/v1/invitations/${conv}/accept`, {}, b.data.access_token);
+  check(acc.status === 200 && acc.data.members.length === 2, "bob accepts; both are members");
+
   const alice = makeUser(a.data);
   await waitFor(() => alice.readies === 1, "alice ready");
   check(bob.client.userId === b.data.user.id, "ready frame identifies the user (bearer subprotocol auth)");

@@ -122,9 +122,13 @@ try {
   await A.eval(setValue("#dm-username", bob));
   await A.eval(submit("#new-dm"));
   await A.waitFor(`${text("#chat-header")}.includes(${JSON.stringify(bob)})`, "DM open in alice's tab");
-  await B.waitFor(clickConv(alice), "DM listed in bob's tab");
+  await A.waitFor(`${text("#members")}.includes("(invited)") && !${text("#members")}.includes("online")`, "bob shown as invited, no presence");
+  ok("alice creates a DM; bob is only invited and his presence is not visible");
+  await B.waitFor(`${text("#invitations")}.includes(${JSON.stringify(alice + " invited you")})`, "invitation in bob's tab");
+  await B.eval(`document.querySelector('#invitations button[data-action="accept"]').click(); true`);
   await B.waitFor(`${text("#chat-header")}.includes(${JSON.stringify(alice)})`, "DM open in bob's tab");
-  ok("alice creates a DM; it appears live in bob's sidebar");
+  await B.waitFor(`document.getElementById("invitations-box").hidden`, "invitation cleared");
+  ok("bob sees the invitation live and accepts it");
 
   await A.waitFor(`${text("#members")}.includes("online")`, "bob online in alice's header");
   ok("alice sees bob's presence: online");

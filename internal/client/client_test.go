@@ -1,6 +1,7 @@
 package client_test
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"io"
 	"log/slog"
@@ -143,7 +144,7 @@ func newWorld(t *testing.T, mutate func(*config.Config)) *world {
 		return w.fp
 	}))
 	w.a, w.b = w.s.Signup("alice"), w.s.Signup("bob")
-	dm, _, err := w.s.App.Chat.CreateDM(context.Background(), w.a.ID, w.b.ID)
+	dm, _, err := testutil.DM(context.Background(), w.s.App.Chat, w.a.ID, w.b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +327,7 @@ func TestRemovedAndDeletedConversations(t *testing.T) {
 	w := newWorld(t, nil) // full snapshot every 600ms
 	ctx := context.Background()
 	group := func(title string) uuid.UUID {
-		g, err := w.s.App.Chat.CreateGroup(ctx, w.a.ID, title, []uuid.UUID{w.b.ID})
+		g, err := testutil.Group(ctx, w.s.App.Chat, w.a.ID, title, []uuid.UUID{w.b.ID})
 		if err != nil {
 			t.Fatal(err)
 		}

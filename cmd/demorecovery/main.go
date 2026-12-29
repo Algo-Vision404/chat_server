@@ -72,7 +72,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dm, _, err := a.Chat.CreateDM(ctx, alice.User.ID, bob.User.ID)
+	dm, _, err := testutil.DM(ctx, a.Chat, alice.User.ID, bob.User.ID)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatserver/internal/testutil"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -23,7 +24,7 @@ func demoPresence() error {
 	defer h.Close()
 	alice, _ := h.signup("alice")
 	bob, _ := h.signup("bob")
-	if _, _, err := h.app.Chat.CreateDM(h.ctx, alice.id, bob.id); err != nil {
+	if _, _, err := testutil.DM(h.ctx, h.app.Chat, alice.id, bob.id); err != nil {
 		return err
 	}
 

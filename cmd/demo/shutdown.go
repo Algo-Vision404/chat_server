@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"chatserver/internal/testutil"
 	"context"
 	"fmt"
 	"net/http"
@@ -31,7 +32,7 @@ func demoShutdown() error {
 		users = append(users, u)
 		ids = append(ids, u.id)
 	}
-	g, err := h.app.Chat.CreateGroup(h.ctx, users[0].id, "standup", ids[1:])
+	g, err := testutil.Group(h.ctx, h.app.Chat, users[0].id, "standup", ids[1:])
 	if err != nil {
 		return err
 	}

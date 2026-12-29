@@ -45,6 +45,8 @@ type Conversation struct {
 	LastSeq   int64     `json:"last_seq"`
 	CreatedAt time.Time `json:"created_at"`
 	Members   []Member  `json:"members"`
+	// Invited lists pending invitees (not yet members).
+	Invited []InvitedMember `json:"invited"`
 }
 
 func dmKey(a, b uuid.UUID) string {
@@ -63,6 +65,12 @@ func userExists(ctx context.Context, q querier, id uuid.UUID) (bool, error) {
 
 // CreateDM returns the DM between actor and other, creating it if needed.
 // There is at most one DM per user pair (enforced by dm_key UNIQUE).
+//
+// Consent: actor joins immediately, other is only invited (a message
+// request). actor may send right away; other sees the history once they
+// accept. If other calls CreateDM back, that is their consent: they join
+// and their pending invitation is consumed. A user who has blocked actor
+// is never invited, and actor is not told.
 func (s *Service) CreateDM(ctx context.Context, actor, other uuid.UUID) (Conversation, bool, error) {
 	if actor == other {
 		return Conversation{}, false, badRequest("cannot create a DM with yourself")
@@ -72,39 +80,76 @@ func (s *Service) CreateDM(ctx context.Context, actor, other uuid.UUID) (Convers
 	} else if !ok {
 		return Conversation{}, false, ErrUserNotFound
 	}
+	if b, err := blocks(ctx, s.pool, actor, other); err != nil {
+		return Conversation{}, false, err
+	} else if b {
+		return Conversation{}, false, ErrBlockedByYou
+	}
 	var (
-		convID  uuid.UUID
-		created bool
-		events  []protocol.Event
+		convID   uuid.UUID
+		created  bool
+		events   []protocol.Event
+		invited  []uuid.UUID
+		audience []uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `INSERT INTO conversations (type, dm_key, created_by) VALUES ('dm', $1, $2)
 			ON CONFLICT (dm_key) DO NOTHING RETURNING id`, dmKey(actor, other), actor).Scan(&convID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return tx.QueryRow(ctx, `SELECT id FROM conversations WHERE dm_key = $1`, dmKey(actor, other)).Scan(&convID)
-		}
-		if err != nil {
-			return err
-		}
-		created = true
-		// The inserting transaction holds the new row's lock until commit.
-		for _, u := range []uuid.UUID{actor, other} {
-			if _, err := tx.Exec(ctx, `INSERT INTO members (conversation_id, user_id, role) VALUES ($1, $2, 'member')`, convID, u); err != nil {
+		switch {
+		case err == nil:
+			created = true // the inserting transaction holds the new row's lock
+		case errors.Is(err, pgx.ErrNoRows):
+			if err := tx.QueryRow(ctx, `SELECT id FROM conversations WHERE dm_key = $1`, dmKey(actor, other)).Scan(&convID); err != nil {
 				return err
 			}
-			ev, err := appendEvent(ctx, tx, convID, eventSpec{Type: protocol.EventMemberJoin, Actor: &actor,
-				Payload: protocol.MemberPayload{UserID: u, Role: RoleMember, By: &actor}})
+			if _, err := lockConv(ctx, tx, convID); err != nil {
+				return err
+			}
+		default:
+			return err
+		}
+
+		if role, err := activeRole(ctx, tx, convID, actor); err != nil {
+			return err
+		} else if role == "" {
+			// Joining your own DM is consent; drop any pending invitation.
+			if _, err := tx.Exec(ctx, `DELETE FROM invitations WHERE conversation_id = $1 AND user_id = $2`, convID, actor); err != nil {
+				return err
+			}
+			ev, err := joinLocked(ctx, tx, convID, actor, RoleMember, actor)
 			if err != nil {
 				return err
 			}
 			events = append(events, ev)
 		}
-		return nil
+
+		otherRole, err := activeRole(ctx, tx, convID, other)
+		if err != nil {
+			return err
+		}
+		if otherRole == "" {
+			var pending bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invitations WHERE conversation_id = $1 AND user_id = $2)`, convID, other).Scan(&pending); err != nil {
+				return err
+			}
+			if !pending {
+				ok, err := invite(ctx, tx, convID, other, actor, RoleMember)
+				if err != nil {
+					return err
+				}
+				if ok {
+					invited = append(invited, other)
+				}
+			}
+		}
+		audience, err = activeMembers(ctx, tx, convID)
+		return err
 	})
 	if err != nil {
 		return Conversation{}, false, err
 	}
-	s.publish(ctx, events, []uuid.UUID{actor, other})
+	s.publish(ctx, events, audience)
+	s.notifyInvited(ctx, convID, invited)
 	c, err := s.GetConversation(ctx, actor, convID)
 	return c, created, err
 }
@@ -117,7 +162,8 @@ func normalizeTitle(title string) (string, error) {
 	return title, nil
 }
 
-// CreateGroup creates a group owned by actor with the given initial members.
+// CreateGroup creates a group owned by actor and invites memberIDs. Each
+// invitee joins only when they accept.
 func (s *Service) CreateGroup(ctx context.Context, actor uuid.UUID, title string, memberIDs []uuid.UUID) (Conversation, error) {
 	title, err := normalizeTitle(title)
 	if err != nil {
@@ -144,25 +190,23 @@ func (s *Service) CreateGroup(ctx context.Context, actor uuid.UUID, title string
 	}
 	var convID uuid.UUID
 	var events []protocol.Event
+	var invited []uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO conversations (type, title, created_by) VALUES ('group', $1, $2) RETURNING id`, title, actor).Scan(&convID); err != nil {
 			return err
 		}
-		add := func(u uuid.UUID, role string) error {
-			if _, err := tx.Exec(ctx, `INSERT INTO members (conversation_id, user_id, role) VALUES ($1, $2, $3)`, convID, u, role); err != nil {
+		ev, err := joinLocked(ctx, tx, convID, actor, RoleOwner, actor)
+		if err != nil {
+			return err
+		}
+		events = append(events, ev)
+		for _, u := range others {
+			ok, err := invite(ctx, tx, convID, u, actor, RoleMember)
+			if err != nil {
 				return err
 			}
-			ev, err := appendEvent(ctx, tx, convID, eventSpec{Type: protocol.EventMemberJoin, Actor: &actor,
-				Payload: protocol.MemberPayload{UserID: u, Role: role, By: &actor}})
-			events = append(events, ev)
-			return err
-		}
-		if err := add(actor, RoleOwner); err != nil {
-			return err
-		}
-		for _, u := range others {
-			if err := add(u, RoleMember); err != nil {
-				return err
+			if ok {
+				invited = append(invited, u)
 			}
 		}
 		return nil
@@ -170,14 +214,17 @@ func (s *Service) CreateGroup(ctx context.Context, actor uuid.UUID, title string
 	if err != nil {
 		return Conversation{}, err
 	}
-	s.publish(ctx, events, append([]uuid.UUID{actor}, others...))
+	s.publish(ctx, events, []uuid.UUID{actor})
+	s.notifyInvited(ctx, convID, invited)
 	return s.GetConversation(ctx, actor, convID)
 }
 
 func validRole(role string) bool { return role == RoleAdmin || role == RoleMember }
 
-// AddMember adds (or re-adds) target. Owners and admins may add members;
-// only the owner may add admins.
+// AddMember invites (or re-invites) target; they join when they accept.
+// Owners and admins may invite members; only the owner may invite admins.
+// If target has blocked actor, the call succeeds without inviting anyone,
+// so the block is not revealed.
 func (s *Service) AddMember(ctx context.Context, actor, conv, target uuid.UUID, role string) error {
 	if role == "" {
 		role = RoleMember
@@ -190,6 +237,7 @@ func (s *Service) AddMember(ctx context.Context, actor, conv, target uuid.UUID, 
 	} else if !ok {
 		return ErrUserNotFound
 	}
+	invited := false
 	_, err := s.mutateConv(ctx, conv, func(tx pgx.Tx, c convRow) (*outcome, error) {
 		actorRole, err := s.requireLive(ctx, tx, c, actor)
 		if err != nil {
@@ -207,25 +255,29 @@ func (s *Service) AddMember(ctx context.Context, actor, conv, target uuid.UUID, 
 			return nil, ErrAlreadyMember
 		}
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM members WHERE conversation_id = $1 AND left_at IS NULL`, conv).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM members WHERE conversation_id = $1 AND left_at IS NULL)
+			+ (SELECT count(*) FROM invitations WHERE conversation_id = $1 AND user_id <> $2)`, conv, target).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n >= s.cfg.MaxGroupMembers {
 			return nil, badRequest("group is full")
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO members (conversation_id, user_id, role) VALUES ($1, $2, $3)
-			ON CONFLICT (conversation_id, user_id) DO UPDATE SET role = EXCLUDED.role, joined_at = now(), left_at = NULL`,
-			conv, target, role); err != nil {
-			return nil, err
-		}
-		ev, err := appendEvent(ctx, tx, conv, eventSpec{Type: protocol.EventMemberJoin, Actor: &actor,
-			Payload: protocol.MemberPayload{UserID: target, Role: role, By: &actor}})
+		ok, err := invite(ctx, tx, conv, target, actor, role)
 		if err != nil {
 			return nil, err
 		}
-		return &outcome{events: []protocol.Event{ev}}, nil
+		if ok {
+			invited = true
+		}
+		return &outcome{}, nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if invited {
+		s.notifyInvited(ctx, conv, []uuid.UUID{target})
+	}
+	return nil
 }
 
 // requireLive checks the conversation is not deleted and actor is an active
@@ -262,7 +314,18 @@ func (s *Service) RemoveMember(ctx context.Context, actor, conv, target uuid.UUI
 			return nil, err
 		}
 		if targetRole == "" {
-			return nil, httpx.NewError(http.StatusNotFound, protocol.ErrNotFound, "user is not a member")
+			// Not a member: owners and admins may revoke a pending invitation.
+			if actorRole == RoleMember {
+				return nil, ErrForbidden
+			}
+			tag, err := tx.Exec(ctx, `DELETE FROM invitations WHERE conversation_id = $1 AND user_id = $2`, conv, target)
+			if err != nil {
+				return nil, err
+			}
+			if tag.RowsAffected() == 0 {
+				return nil, httpx.NewError(http.StatusNotFound, protocol.ErrNotFound, "user is not a member or invitee")
+			}
+			return &outcome{}, nil
 		}
 		reason := "left"
 		if actor != target {
@@ -373,7 +436,10 @@ func (s *Service) DeleteConversation(ctx context.Context, actor, conv uuid.UUID)
 		if role != RoleOwner {
 			return nil, ErrForbidden
 		}
-		_, err = tx.Exec(ctx, `UPDATE conversations SET deleted_at = now() WHERE id = $1`, conv)
+		if _, err := tx.Exec(ctx, `UPDATE conversations SET deleted_at = now() WHERE id = $1`, conv); err != nil {
+			return nil, err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM invitations WHERE conversation_id = $1`, conv)
 		return nil, err
 	})
 	return err
@@ -410,6 +476,7 @@ func (s *Service) ListConversations(ctx context.Context, user uuid.UUID) ([]Conv
 		ids[i] = c.ID
 		idx[c.ID] = i
 		convs[i].Members = []Member{}
+		convs[i].Invited = []InvitedMember{}
 	}
 	mrows, err := s.pool.Query(ctx, `SELECT m.conversation_id, m.user_id, u.username, m.role, m.joined_at
 		FROM members m JOIN users u ON u.id = m.user_id
@@ -428,7 +495,28 @@ func (s *Service) ListConversations(ctx context.Context, user uuid.UUID) ([]Conv
 		i := idx[cid]
 		convs[i].Members = append(convs[i].Members, m)
 	}
-	return convs, mrows.Err()
+	if err := mrows.Err(); err != nil {
+		return nil, err
+	}
+	mrows.Close()
+
+	irows, err := s.pool.Query(ctx, `SELECT i.conversation_id, i.user_id, u.username, i.role, i.invited_by
+		FROM invitations i JOIN users u ON u.id = i.user_id
+		WHERE i.conversation_id = ANY($1::uuid[]) ORDER BY i.created_at, i.user_id`, uuidStrings(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer irows.Close()
+	for irows.Next() {
+		var cid uuid.UUID
+		var m InvitedMember
+		if err := irows.Scan(&cid, &m.UserID, &m.Username, &m.Role, &m.InvitedBy); err != nil {
+			return nil, err
+		}
+		i := idx[cid]
+		convs[i].Invited = append(convs[i].Invited, m)
+	}
+	return convs, irows.Err()
 }
 
 // GetConversation returns one conversation if user is an active member.

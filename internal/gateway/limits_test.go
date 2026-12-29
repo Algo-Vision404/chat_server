@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"net/http"
 	"strings"
@@ -22,7 +23,7 @@ func TestWebSocketSendRateLimit(t *testing.T) {
 		c.RateTypingPerSec, c.RateTypingBurst = 0.001, 2
 	})
 	a, b := s.Signup("alice"), s.Signup("bob")
-	dm, _, err := s.App.Chat.CreateDM(context.Background(), a.ID, b.ID)
+	dm, _, err := testutil.DM(context.Background(), s.App.Chat, a.ID, b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +73,16 @@ func TestWebSocketSendRateLimit(t *testing.T) {
 	if f, err := ca.TryNext(300 * time.Millisecond); err == nil && f.Type == protocol.TypeError {
 		t.Fatalf("typing over budget produced an error frame: %s", f.Raw)
 	}
-	if n := promtest.ToFloat64(s.App.Metrics.RateLimited.WithLabelValues("ws_typing")); n != 3 {
-		t.Fatalf("ws_typing metric = %v, want 3", n)
+	// Frames are handled asynchronously; wait for all five to be counted.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		n := promtest.ToFloat64(s.App.Metrics.RateLimited.WithLabelValues("ws_typing"))
+		if n == 3 {
+			break
+		}
+		if n > 3 || time.Now().After(deadline) {
+			t.Fatalf("ws_typing metric = %v, want 3", n)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -170,7 +179,7 @@ func TestSlowConsumerDroppedWithoutBlockingOthers(t *testing.T) {
 		c.WatermarkInterval, c.SnapshotInterval = time.Hour, time.Hour
 	})
 	a, b, c := s.Signup("alice"), s.Signup("bob"), s.Signup("carol")
-	g, err := s.App.Chat.CreateGroup(context.Background(), a.ID, "g", []uuid.UUID{b.ID, c.ID})
+	g, err := testutil.Group(context.Background(), s.App.Chat, a.ID, "g", []uuid.UUID{b.ID, c.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

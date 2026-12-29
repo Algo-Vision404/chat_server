@@ -1,6 +1,7 @@
 package presence_test
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func setupAway(t *testing.T, away time.Duration) *fixture {
 		c.WatermarkInterval, c.SnapshotInterval = time.Hour, time.Hour
 	})
 	f.a, f.b, f.x = f.s.Signup("alice"), f.s.Signup("bob"), f.s.Signup("mallory")
-	g, err := f.s.App.Chat.CreateGroup(context.Background(), f.a.ID, "g", []uuid.UUID{f.b.ID})
+	g, err := testutil.Group(context.Background(), f.s.App.Chat, f.a.ID, "g", []uuid.UUID{f.b.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

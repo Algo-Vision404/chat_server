@@ -252,6 +252,12 @@ func (c *cluster) group(owner account, members ...account) uuid.UUID {
 	if code := c.post("/v1/conversations/groups", owner.Token, map[string]any{"title": "crash", "member_ids": ids}, &conv); code != 201 {
 		c.t.Fatalf("create group = %d", code)
 	}
+	// Membership needs consent: each invitee accepts.
+	for _, m := range members {
+		if code := c.post("/v1/invitations/"+conv.ID.String()+"/accept", m.Token, map[string]any{}, nil); code != 200 {
+			c.t.Fatalf("accept invitation = %d", code)
+		}
+	}
 	return conv.ID
 }
 

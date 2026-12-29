@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"fmt"
 	"time"
@@ -25,7 +26,7 @@ func demoReceipts() error {
 	if err != nil {
 		return err
 	}
-	dm, _, err := h.app.Chat.CreateDM(h.ctx, alice.id, bob.id)
+	dm, _, err := testutil.DM(h.ctx, h.app.Chat, alice.id, bob.id)
 	if err != nil {
 		return err
 	}

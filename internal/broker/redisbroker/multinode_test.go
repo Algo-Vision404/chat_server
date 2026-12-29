@@ -84,7 +84,7 @@ func TestTwoNodesShareLiveDelivery(t *testing.T) {
 	n2 := testserver.StartOn(t, tdb, nil, app.WithBroker(b2))
 
 	alice, bob := n1.Signup("alice"), n1.Signup("bob")
-	dm, _, err := n1.App.Chat.CreateDM(ctx, alice.ID, bob.ID)
+	dm, _, err := testutil.DM(ctx, n1.App.Chat, alice.ID, bob.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

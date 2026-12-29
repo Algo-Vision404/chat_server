@@ -38,6 +38,10 @@
         <button type="submit" class="small">New group</button>
       </form>
       <p id="side-error" class="error" role="alert"></p>
+      <section id="invitations-box" hidden>
+        <h3>Invitations</h3>
+        <ul id="invitations"></ul>
+      </section>
       <ul id="conversations"></ul>
     </aside>
 
@@ -55,6 +59,9 @@
         <button type="submit" class="small">Add</button>
         <button type="button" id="leave" class="small">Leave group</button>
       </form>
+      <div id="dm-actions" class="row" hidden>
+        <button type="button" id="block" class="small">Block user</button>
+      </div>
       <p id="chat-error" class="error" role="alert"></p>
     </main>
   </section>

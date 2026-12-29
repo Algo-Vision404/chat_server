@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"chatserver/internal/testutil"
 	"encoding/json"
 	"testing"
 
@@ -40,7 +41,7 @@ func mustMember(t *testing.T, e *env, conv uuid.UUID) uuid.UUID {
 func TestReceiptsDuplicateAndMonotonic(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.user("alice"), e.user("bob")
-	dm, _, err := e.svc.CreateDM(e.ctx, a, b)
+	dm, _, err := testutil.DM(e.ctx, e.svc, a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestReceiptsDuplicateAndMonotonic(t *testing.T) {
 func TestReceiptsOutOfOrderReadImpliesDelivered(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.user("alice"), e.user("bob")
-	dm, _, _ := e.svc.CreateDM(e.ctx, a, b)
+	dm, _, _ := testutil.DM(e.ctx, e.svc, a, b)
 	m, err := e.svc.Send(e.ctx, a, dm.ID, "m1", "hi")
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +110,7 @@ func TestReceiptsOutOfOrderReadImpliesDelivered(t *testing.T) {
 func TestReceiptsAuthorization(t *testing.T) {
 	e := newEnv(t)
 	a, b, x := e.user("alice"), e.user("bob"), e.user("mallory")
-	dm, _, _ := e.svc.CreateDM(e.ctx, a, b)
+	dm, _, _ := testutil.DM(e.ctx, e.svc, a, b)
 	m, _ := e.svc.Send(e.ctx, a, dm.ID, "m1", "hi")
 
 	_, err := e.svc.Receipt(e.ctx, x, dm.ID, m.MessageID, chat.ReceiptRead)

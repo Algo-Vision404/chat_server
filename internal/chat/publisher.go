@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"chatserver/internal/broker"
 	"chatserver/internal/protocol"
 )
@@ -37,6 +39,15 @@ func (p BrokerPublisher) Publish(ctx context.Context, d Delivery) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// BrokerNotifier publishes ephemeral frames to a user's topic.
+type BrokerNotifier struct {
+	Broker broker.Broker
+}
+
+func (n BrokerNotifier) Notify(ctx context.Context, user uuid.UUID, frame []byte) {
+	_ = n.Broker.Publish(ctx, broker.UserTopic(user), frame)
 }
 
 // FaultMode controls FaultyPublisher.

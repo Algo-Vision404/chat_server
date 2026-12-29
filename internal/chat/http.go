@@ -165,6 +165,73 @@ func (s *Service) Routes(mux *http.ServeMux, protect func(http.Handler) http.Han
 		return nil
 	})
 
+	handle("GET /v1/invitations", func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
+		list, err := s.ListInvitations(r.Context(), user)
+		if err != nil {
+			return err
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"invitations": list})
+		return nil
+	})
+
+	handle("POST /v1/invitations/{id}/accept", func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
+		id, err := pathUUID(r, "id")
+		if err != nil {
+			return err
+		}
+		c, err := s.AcceptInvitation(r.Context(), user, id)
+		if err != nil {
+			return err
+		}
+		httpx.WriteJSON(w, http.StatusOK, c)
+		return nil
+	})
+
+	handle("POST /v1/invitations/{id}/decline", func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
+		id, err := pathUUID(r, "id")
+		if err != nil {
+			return err
+		}
+		if err := s.DeclineInvitation(r.Context(), user, id); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+
+	handle("GET /v1/blocks", func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
+		list, err := s.ListBlocks(r.Context(), user)
+		if err != nil {
+			return err
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"blocks": list})
+		return nil
+	})
+
+	handle("PUT /v1/blocks/{user_id}", func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
+		target, err := pathUUID(r, "user_id")
+		if err != nil {
+			return err
+		}
+		if err := s.Block(r.Context(), user, target); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+
+	handle("DELETE /v1/blocks/{user_id}", func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
+		target, err := pathUUID(r, "user_id")
+		if err != nil {
+			return err
+		}
+		if err := s.Unblock(r.Context(), user, target); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+
 	handle("GET /v1/conversations/{id}/messages/{message_id}/receipts", func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
 		id, err := pathUUID(r, "id")
 		if err != nil {

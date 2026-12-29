@@ -53,6 +53,7 @@ const (
 	TypeSyncResult = "sync_result"
 	TypeTyping     = "typing"
 	TypePresence   = "presence"
+	TypeInvitation = "invitation"
 	TypeError      = "error"
 
 	TypeSend     = "send"
@@ -202,6 +203,20 @@ type Presence struct {
 	UserID   uuid.UUID  `json:"user_id"`
 	Status   string     `json:"status"`
 	LastSeen *time.Time `json:"last_seen,omitempty"`
+}
+
+// Invitation is sent to a user who has been invited to a conversation, and
+// is also the item type of GET /v1/invitations. The invitee is not a member
+// (no events, presence or watermarks) until they accept.
+type Invitation struct {
+	Type              string    `json:"type"`
+	ConversationID    uuid.UUID `json:"conversation_id"`
+	ConversationType  string    `json:"conversation_type"`
+	Title             *string   `json:"title,omitempty"`
+	Role              string    `json:"role"`
+	InvitedBy         uuid.UUID `json:"invited_by"`
+	InvitedByUsername string    `json:"invited_by_username"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 type Error struct {

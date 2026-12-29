@@ -32,18 +32,42 @@ func (r *recorder) all() []chat.Delivery {
 	return append([]chat.Delivery(nil), r.deliveries...)
 }
 
+type notes struct {
+	mu   sync.Mutex
+	sent map[uuid.UUID][][]byte
+}
+
+func (n *notes) Notify(_ context.Context, user uuid.UUID, frame []byte) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.sent == nil {
+		n.sent = map[uuid.UUID][][]byte{}
+	}
+	n.sent[user] = append(n.sent[user], frame)
+}
+
+func (n *notes) count(user uuid.UUID) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.sent[user])
+}
+
 type env struct {
-	t    *testing.T
-	svc  *chat.Service
-	pool *pgxpool.Pool
-	pub  *recorder
-	ctx  context.Context
+	t     *testing.T
+	svc   *chat.Service
+	pool  *pgxpool.Pool
+	pub   *recorder
+	notes *notes
+	ctx   context.Context
 }
 
 func newEnv(t *testing.T) *env {
 	tdb := testutil.NewDB(t)
 	pub := &recorder{}
-	return &env{t: t, svc: chat.NewService(tdb.Pool, pub, slog.Default(), chat.Config{}), pool: tdb.Pool, pub: pub, ctx: context.Background()}
+	n := &notes{}
+	svc := chat.NewService(tdb.Pool, pub, slog.Default(), chat.Config{})
+	svc.Notifier = n
+	return &env{t: t, svc: svc, pool: tdb.Pool, pub: pub, notes: n, ctx: context.Background()}
 }
 
 func newEnvWithPublisher(t *testing.T, pub chat.Publisher) *env {
@@ -62,7 +86,7 @@ func (e *env) user(name string) uuid.UUID {
 
 func (e *env) group(owner uuid.UUID, members ...uuid.UUID) uuid.UUID {
 	e.t.Helper()
-	c, err := e.svc.CreateGroup(e.ctx, owner, "group", members)
+	c, err := testutil.Group(e.ctx, e.svc, owner, "group", members)
 	if err != nil {
 		e.t.Fatal(err)
 	}

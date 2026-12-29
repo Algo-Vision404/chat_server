@@ -162,24 +162,20 @@ func (s *Service) Watermarks(ctx context.Context, user uuid.UUID) ([]protocol.Wa
 }
 
 // CoMembers returns every user who shares at least one live conversation
-// with user (excluding user). This is the presence audience.
+// with user (excluding user) and is not separated from them by a block in
+// either direction. This is the presence audience. Membership requires the
+// member's own consent (invitations), so nobody can make themselves part
+// of someone else's audience.
 func (s *Service) CoMembers(ctx context.Context, user uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT o.user_id FROM members m
 		JOIN conversations c ON c.id = m.conversation_id AND c.deleted_at IS NULL
 		JOIN members o ON o.conversation_id = m.conversation_id AND o.left_at IS NULL
-		WHERE m.user_id = $1 AND m.left_at IS NULL AND o.user_id <> $1`, user)
+		WHERE m.user_id = $1 AND m.left_at IS NULL AND o.user_id <> $1
+		  AND NOT EXISTS (SELECT 1 FROM blocks b
+		      WHERE (b.blocker_id = $1 AND b.blocked_id = o.user_id)
+		         OR (b.blocker_id = o.user_id AND b.blocked_id = $1))`, user)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-}
-
-// SharesConversation reports whether a and b are co-members.
-func (s *Service) SharesConversation(ctx context.Context, a, b uuid.UUID) (bool, error) {
-	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM members m
-		JOIN conversations c ON c.id = m.conversation_id AND c.deleted_at IS NULL
-		JOIN members o ON o.conversation_id = m.conversation_id AND o.user_id = $2 AND o.left_at IS NULL
-		WHERE m.user_id = $1 AND m.left_at IS NULL)`, a, b).Scan(&ok)
-	return ok, err
 }

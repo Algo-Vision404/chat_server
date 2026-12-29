@@ -59,6 +59,9 @@ type Service struct {
 	log  *slog.Logger
 	cfg  Config
 
+	// Notifier delivers invitation notices (optional).
+	Notifier Notifier
+
 	// OnPublishError is called when live delivery fails (metrics hook).
 	OnPublishError func()
 }

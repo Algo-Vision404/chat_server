@@ -33,8 +33,8 @@ The Node and browser tests skip when `node` or a Chromium-based browser is missi
 Use two windows, A and B.
 
 1. A: **Sign up** `alice`. B: **Sign up** `bob`. Both show the green `online` badge.
-2. A: **New DM** with `bob`. The DM appears in B's sidebar without a reload.
-3. A's header shows `bob (online)`.
+2. A: **New DM** with `bob`. A's header shows `bob (invited)`, with no presence. B gets an **Invitations** entry without a reload.
+3. B: **Accept**. The DM opens in B, and A's header now shows `bob (online)`.
 4. Type in A without sending. B shows "alice is typing…", which disappears about 5 s after the last keystroke.
 5. A sends a message. It shows `sending…`, then `✓ sent`, then `✓✓ delivered`. Once B has the DM open, it shows `✓✓ read` in blue.
 6. A: **edit** the message. B shows the new text with `(edited)`.
@@ -43,5 +43,6 @@ Use two windows, A and B.
 9. A sends two more messages while B is closed.
 10. Open B again and log in as bob. Both messages appear, and the deleted message's text never does. A shows bob online again.
 11. Stop the server (Ctrl+C) with both windows open. The badges turn `connecting`. Start the server again: both reconnect on their own, and anything sent in the meantime appears.
-12. A: **New group** with members `bob`. B sees it. A adds a third user with **Add**. B: **Leave group**. The group disappears from B's sidebar, and A sees "bob left".
+12. A: **New group** with members `bob`. B gets an invitation and accepts it. A invites a third user with **Add**; that user is listed as `(invited)` until they accept. B: **Leave group**. The group disappears from B's sidebar, and A sees "bob left".
+14. Sign up `eve` in a third window and open a DM with `bob`. In B, click **Block** on eve's invitation. eve's further DMs and invitations never reach bob, and eve is not told.
 13. Wait 5 minutes without touching B (default `CHAT_AWAY_AFTER`). A shows bob as `away`. Moving the mouse in B brings bob back to `online`.

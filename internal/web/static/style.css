@@ -15,6 +15,10 @@ input { padding: 6px 8px; border: 1px solid #c8ccd2; border-radius: 4px; width: 
 #sidebar { width: 280px; background: #fff; border-right: 1px solid #ddd; padding: 12px; overflow-y: auto; }
 #sidebar header { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 #me { font-weight: 600; flex: 1; }
+#invitations-box h3 { font-size: 13px; margin: 8px 0 4px; }
+#invitations { list-style: none; padding: 0; margin: 0 0 8px; }
+#invitations li { padding: 6px; border: 1px solid #e2e6ee; border-radius: 4px; margin-bottom: 4px; font-size: 12px; }
+#invitations li .row { margin-top: 4px; }
 #conversations { list-style: none; padding: 0; margin: 0; }
 #conversations li { padding: 8px; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between; }
 #conversations li.active { background: #e6eefc; }

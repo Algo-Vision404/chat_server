@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"encoding/json"
 	"sync"
@@ -33,7 +34,7 @@ func newPair(t *testing.T) *pair {
 		return p.fp
 	}))
 	p.a, p.b = p.s.Signup("alice"), p.s.Signup("bob")
-	dm, _, err := p.s.App.Chat.CreateDM(context.Background(), p.a.ID, p.b.ID)
+	dm, _, err := testutil.DM(context.Background(), p.s.App.Chat, p.a.ID, p.b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

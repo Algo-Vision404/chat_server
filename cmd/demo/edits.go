@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"fmt"
 	"strings"
@@ -73,7 +74,7 @@ func demoEdits() error {
 	alice, _ := h.signup("alice")
 	bob, _ := h.signup("bob")
 	carol, _ := h.signup("carol")
-	g, err := h.app.Chat.CreateGroup(h.ctx, alice.id, "plans", []uuid.UUID{bob.id, carol.id})
+	g, err := testutil.Group(h.ctx, h.app.Chat, alice.id, "plans", []uuid.UUID{bob.id, carol.id})
 	if err != nil {
 		return err
 	}

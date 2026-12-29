@@ -34,11 +34,11 @@ func TestMigrationsApplyAndRollBack(t *testing.T) {
 		t.Fatalf("up: %v", err)
 	}
 	v, dirty, err := db.Version(tdb.DSN)
-	if err != nil || dirty || v != 2 {
-		t.Fatalf("version after up = %d dirty=%v err=%v, want 2 clean", v, dirty, err)
+	if err != nil || dirty || v != 3 {
+		t.Fatalf("version after up = %d dirty=%v err=%v, want 3 clean", v, dirty, err)
 	}
-	if n := tableCount(t, tdb.DSN); n != 9 {
-		t.Fatalf("tables after up = %d, want 9", n)
+	if n := tableCount(t, tdb.DSN); n != 11 {
+		t.Fatalf("tables after up = %d, want 11", n)
 	}
 	// Up is idempotent.
 	if err := db.MigrateUp(tdb.DSN); err != nil {
@@ -56,7 +56,7 @@ func TestMigrationsApplyAndRollBack(t *testing.T) {
 	if err := db.MigrateUp(tdb.DSN); err != nil {
 		t.Fatalf("re-up: %v", err)
 	}
-	if n := tableCount(t, tdb.DSN); n != 9 {
-		t.Fatalf("tables after re-up = %d, want 9", n)
+	if n := tableCount(t, tdb.DSN); n != 11 {
+		t.Fatalf("tables after re-up = %d, want 11", n)
 	}
 }

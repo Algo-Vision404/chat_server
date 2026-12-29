@@ -287,6 +287,12 @@ func run(o options) error {
 		if err := post(members[0].base, "/v1/conversations/groups", members[0].token, map[string]any{"title": "load", "member_ids": ids}, &conv); err != nil {
 			return fmt.Errorf("create group: %w", err)
 		}
+		// Membership needs consent: each invitee accepts.
+		for _, m := range members[1:] {
+			if err := post(m.base, "/v1/invitations/"+conv.ID.String()+"/accept", m.token, map[string]any{}, nil); err != nil {
+				return fmt.Errorf("accept invitation: %w", err)
+			}
+		}
 		for _, m := range members {
 			if m.conv == uuid.Nil {
 				m.conv = conv.ID

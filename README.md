@@ -43,7 +43,8 @@
 
 | Area | What you get |
 |---|---|
-| **Conversations** | Direct messages (one per user pair) and groups with owner, admin and member roles; add, remove, leave, transfer ownership, delete |
+| **Conversations** | Direct messages (one per user pair) and groups with owner, admin and member roles; invite, remove, leave, transfer ownership, delete |
+| **Consent and blocking** | Joining needs consent: adding someone creates an invitation they accept or decline (DMs work as message requests). Blocking drops the blocked user's invitations silently and hides presence both ways |
 | **Messaging** | Text messages with at-least-once delivery, client-generated idempotency keys and a gapless server-assigned `seq` per conversation |
 | **Message lifecycle** | Edit (author only) and soft delete (author, or group moderators); deleted content is tombstoned in sync |
 | **Receipts** | Persistent, monotonic `delivered` and `read` receipts, aggregated per message in groups |
@@ -306,11 +307,14 @@ JSON bodies. Authenticated endpoints use `Authorization: Bearer <access token>`.
 | `POST /v1/auth/signup` · `login` · `refresh` · `logout` | Tokens, rotation and family revocation |
 | `GET /v1/me` · `GET /v1/users/by-username/{username}` | |
 | `GET /v1/conversations` · `GET /v1/conversations/{id}` | Memberships with `last_seq` |
-| `POST /v1/conversations/dm` `{user_id}` | Idempotent per user pair |
+| `POST /v1/conversations/dm` `{user_id}` | One per user pair; the creator joins, the other user is invited (calling it back accepts) |
 | `POST /v1/conversations/groups` `{title, member_ids}` | |
-| `POST /v1/conversations/{id}/members` `{user_id, role}` | Owner or admin |
+| `POST /v1/conversations/{id}/members` `{user_id, role}` | Owner or admin; creates an invitation |
 | `PATCH /v1/conversations/{id}/members/{user_id}` `{role}` | Owner; `owner` transfers ownership |
-| `DELETE /v1/conversations/{id}/members/{user_id}` | Remove, or leave when the id is your own |
+| `DELETE /v1/conversations/{id}/members/{user_id}` | Remove, leave (your own id), or revoke a pending invitation |
+| `GET /v1/invitations` | Your pending invitations |
+| `POST /v1/invitations/{id}/accept` · `/decline` | Join (a `member_join` event) or refuse |
+| `GET /v1/blocks` · `PUT`/`DELETE /v1/blocks/{user_id}` | Block or unblock a user |
 | `DELETE /v1/conversations/{id}` | Owner; sync then answers `gone` |
 | `GET /v1/conversations/{id}/messages/{message_id}/receipts` | Per-user and aggregate receipts |
 | `GET /v1/presence` | Presence of everyone you share a conversation with |
@@ -324,7 +328,7 @@ Authenticate with the `Authorization` header, or, in browsers, with a second sub
 | Direction | Frames |
 |---|---|
 | Client → server | `send` · `sync` · `edit` · `delete` · `receipt` · `typing` · `activity` |
-| Server → client | `ready` · `watermarks` · `event` · `ack` · `sync_result` · `typing` · `presence` · `error` |
+| Server → client | `ready` · `watermarks` · `event` · `ack` · `sync_result` · `typing` · `presence` · `invitation` · `error` |
 
 Event types (all consume a `seq`): `message` · `edit` · `delete` · `delivered` · `read` · `member_join` · `member_leave` · `member_role`.
 
@@ -350,7 +354,8 @@ All tests run against real Postgres, each on its own scratch database, and pass 
 | Graceful shutdown keeps every committed message's ACK | `internal/app/observability_test.go` |
 | Metrics and trace propagation | `internal/app/observability_test.go` |
 | Two nodes over Redis | `internal/broker/redisbroker/multinode_test.go` |
-| Real browser, two tabs, offline and resync | `internal/web` (`TestBrowserTwoTabs`) |
+| Invitees get nothing until they accept; blocks drop invitations and hide presence | `internal/chat/invitations_test.go` |
+| Real browser, two tabs, invitation, offline and resync | `internal/web` (`TestBrowserTwoTabs`) |
 
 <details>
 <summary><b>Crash-injection matrix</b> (<code>./tasks.ps1 matrix</code>)</summary>

@@ -8,6 +8,7 @@ import (
 
 	"chatserver/internal/chat"
 	"chatserver/internal/protocol"
+	"chatserver/internal/testutil"
 )
 
 func TestDMIsUniquePerPair(t *testing.T) {
@@ -18,12 +19,17 @@ func TestDMIsUniquePerPair(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("create = %v, %v", created, err)
 	}
+	// Only the creator is a member; bob is invited (a message request).
+	if len(c1.Members) != 1 || len(c1.Invited) != 1 || c1.Invited[0].UserID != b || c1.Type != chat.TypeDM {
+		t.Fatalf("dm = %+v", c1)
+	}
+	// Bob creating the DM back is his consent: same conversation, he joins.
 	c2, created, err := e.svc.CreateDM(e.ctx, b, a)
 	if err != nil || created || c2.ID != c1.ID {
 		t.Fatalf("reverse create = %v created=%v err=%v, want same DM", c2.ID, created, err)
 	}
-	if len(c1.Members) != 2 || c1.Type != chat.TypeDM {
-		t.Fatalf("dm = %+v", c1)
+	if len(c2.Members) != 2 || len(c2.Invited) != 0 {
+		t.Fatalf("dm after reverse create = %+v", c2)
 	}
 
 	// Concurrent creation for a new pair still yields exactly one DM.
@@ -50,8 +56,11 @@ func TestDMIsUniquePerPair(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM conversations WHERE type = 'dm'`); n != 2 {
 		t.Fatalf("dm count = %d, want 2", n)
 	}
-	if n := e.assertGapless(ids[0]); n != 2 {
-		t.Fatalf("dm events = %d, want 2 member_join", n)
+	if n := e.assertGapless(ids[0]); n != 1 {
+		t.Fatalf("dm events = %d, want 1 member_join (carol is only invited)", n)
+	}
+	if n := e.count(`SELECT count(*) FROM invitations WHERE conversation_id = $1`, ids[0]); n != 1 {
+		t.Fatalf("invitations = %d, want 1", n)
 	}
 
 	if _, _, err := e.svc.CreateDM(e.ctx, a, a); err == nil {
@@ -75,7 +84,7 @@ func TestGroupPermissionMatrix(t *testing.T) {
 	wantErr(t, e.svc.AddMember(e.ctx, outsider, g, m2, ""), chat.ErrNotAMember)
 	wantErr(t, e.svc.AddMember(e.ctx, m1, g, m2, ""), chat.ErrForbidden)
 	wantErr(t, e.svc.AddMember(e.ctx, admin, g, m2, chat.RoleAdmin), chat.ErrForbidden)
-	if err := e.svc.AddMember(e.ctx, admin, g, m2, ""); err != nil {
+	if err := testutil.AddAndAccept(e.ctx, e.svc, admin, g, m2, ""); err != nil {
 		t.Fatalf("admin add member: %v", err)
 	}
 	wantErr(t, e.svc.AddMember(e.ctx, admin, g, m2, ""), chat.ErrAlreadyMember)
@@ -86,7 +95,7 @@ func TestGroupPermissionMatrix(t *testing.T) {
 
 	// Removing members.
 	admin2 := e.user("admin2")
-	if err := e.svc.AddMember(e.ctx, owner, g, admin2, chat.RoleAdmin); err != nil {
+	if err := testutil.AddAndAccept(e.ctx, e.svc, owner, g, admin2, chat.RoleAdmin); err != nil {
 		t.Fatalf("owner add admin: %v", err)
 	}
 	wantErr(t, e.svc.RemoveMember(e.ctx, admin, g, admin2), chat.ErrForbidden)
@@ -99,7 +108,7 @@ func TestGroupPermissionMatrix(t *testing.T) {
 		t.Fatalf("owner remove admin: %v", err)
 	}
 	// A removed member can be re-added.
-	if err := e.svc.AddMember(e.ctx, owner, g, m2, ""); err != nil {
+	if err := testutil.AddAndAccept(e.ctx, e.svc, owner, g, m2, ""); err != nil {
 		t.Fatalf("re-add: %v", err)
 	}
 

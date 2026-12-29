@@ -1,6 +1,7 @@
 package typing_test
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func setup(t *testing.T) *fixture {
 		c.WatermarkInterval, c.SnapshotInterval = time.Hour, time.Hour // keep sockets quiet
 	})
 	f.a, f.b, f.c = f.s.Signup("alice"), f.s.Signup("bob"), f.s.Signup("carol")
-	g, err := f.s.App.Chat.CreateGroup(context.Background(), f.a.ID, "g", []uuid.UUID{f.b.ID, f.c.ID})
+	g, err := testutil.Group(context.Background(), f.s.App.Chat, f.a.ID, "g", []uuid.UUID{f.b.ID, f.c.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

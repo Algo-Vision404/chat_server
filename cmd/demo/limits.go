@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,7 +36,7 @@ func demoLimits() error {
 	bob, _ := h.signup("bob")
 	carol, _ := h.signup("carol")
 	mallory, _ := h.signup("mallory")
-	g, err := h.app.Chat.CreateGroup(h.ctx, alice.id, "busy", []uuid.UUID{bob.id, carol.id, mallory.id})
+	g, err := testutil.Group(h.ctx, h.app.Chat, alice.id, "busy", []uuid.UUID{bob.id, carol.id, mallory.id})
 	if err != nil {
 		return err
 	}

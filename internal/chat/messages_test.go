@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"chatserver/internal/testutil"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func allEvents(t *testing.T, e *env, user, conv uuid.UUID) []protocol.Event {
 func TestEditAuthorizationAndNoop(t *testing.T) {
 	e := newEnv(t)
 	a, b, x := e.user("alice"), e.user("bob"), e.user("mallory")
-	dm, _, _ := e.svc.CreateDM(e.ctx, a, b)
+	dm, _, _ := testutil.DM(e.ctx, e.svc, a, b)
 	m, _ := e.svc.Send(e.ctx, a, dm.ID, "m1", "helo")
 
 	_, err := e.svc.Edit(e.ctx, b, dm.ID, m.MessageID, "hacked")
@@ -130,7 +131,7 @@ func TestDeleteAuthorizationAndEditAfterDelete(t *testing.T) {
 
 	// In a DM nobody moderates: the other participant cannot delete.
 	a, b := e.user("alice"), e.user("bob")
-	dm, _, _ := e.svc.CreateDM(e.ctx, a, b)
+	dm, _, _ := testutil.DM(e.ctx, e.svc, a, b)
 	dmMsg, _ := e.svc.Send(e.ctx, a, dm.ID, "d", "dm")
 	_, err = e.svc.Delete(e.ctx, b, dm.ID, dmMsg.MessageID)
 	wantErr(t, err, chat.ErrForbidden)
@@ -139,7 +140,7 @@ func TestDeleteAuthorizationAndEditAfterDelete(t *testing.T) {
 func TestDeletedContentIsTombstonedInSync(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.user("alice"), e.user("bob")
-	dm, _, _ := e.svc.CreateDM(e.ctx, a, b)
+	dm, _, _ := testutil.DM(e.ctx, e.svc, a, b)
 	m, _ := e.svc.Send(e.ctx, a, dm.ID, "m1", "secret v1")
 	if _, err := e.svc.Edit(e.ctx, a, dm.ID, m.MessageID, "secret v2"); err != nil {
 		t.Fatal(err)
@@ -180,7 +181,7 @@ func TestDeletedContentIsTombstonedInSync(t *testing.T) {
 func TestReplayThroughSyncMatchesLive(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.user("alice"), e.user("bob")
-	dm, _, _ := e.svc.CreateDM(e.ctx, a, b)
+	dm, _, _ := testutil.DM(e.ctx, e.svc, a, b)
 	var ids []uuid.UUID
 	for i := 0; i < 6; i++ {
 		r, err := e.svc.Send(e.ctx, a, dm.ID, uuid.NewString(), "msg")

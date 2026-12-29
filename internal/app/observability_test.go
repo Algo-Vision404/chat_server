@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"chatserver/internal/testutil"
 	"context"
 	"io"
 	"net/http"
@@ -34,7 +35,7 @@ func scrape(t *testing.T, s *testserver.Server) string {
 func TestMetricsExposed(t *testing.T) {
 	s := testserver.Start(t, nil)
 	a, b := s.Signup("alice"), s.Signup("bob")
-	dm, _, err := s.App.Chat.CreateDM(context.Background(), a.ID, b.ID)
+	dm, _, err := testutil.DM(context.Background(), s.App.Chat, a.ID, b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestTracingSpansAndPropagation(t *testing.T) {
 
 	s := testserver.Start(t, nil)
 	a, b := s.Signup("alice"), s.Signup("bob")
-	dm, _, _ := s.App.Chat.CreateDM(context.Background(), a.ID, b.ID)
+	dm, _, _ := testutil.DM(context.Background(), s.App.Chat, a.ID, b.ID)
 
 	// An incoming traceparent is continued by the HTTP span.
 	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -146,7 +147,7 @@ func TestGracefulShutdownLosesNoAckedMessages(t *testing.T) {
 		users[i] = s.Signup("user" + string(rune('a'+i)))
 		ids[i] = users[i].ID
 	}
-	g, err := s.App.Chat.CreateGroup(context.Background(), owner.ID, "g", ids)
+	g, err := testutil.Group(context.Background(), s.App.Chat, owner.ID, "g", ids)
 	if err != nil {
 		t.Fatal(err)
 	}

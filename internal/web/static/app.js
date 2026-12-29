@@ -95,6 +95,40 @@ async function loadConversations() {
 let reloadTimer = null;
 const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => loadConversations().catch(showSideError), 200); };
 
+// ---- invitations: joining requires consent ----
+async function loadInvitations() {
+  const { invitations } = await api("GET", "/v1/invitations");
+  const ul = $("invitations");
+  ul.replaceChildren();
+  for (const inv of invitations) {
+    const what = inv.conversation_type === "group" ? `group "${inv.title || "group"}"` : "a direct message";
+    ul.append(el("li", { "data-conversation": inv.conversation_id },
+      el("div", {}, `${inv.invited_by_username} invited you to ${what}`),
+      el("div", { class: "row" },
+        el("button", { class: "small", "data-action": "accept", onclick: () => answerInvitation(inv.conversation_id, "accept") }, "Accept"),
+        el("button", { class: "small", "data-action": "decline", onclick: () => answerInvitation(inv.conversation_id, "decline") }, "Decline"),
+        el("button", { class: "small", "data-action": "block", onclick: () => blockUser(inv.invited_by, inv.invited_by_username) }, "Block"))));
+  }
+  $("invitations-box").hidden = invitations.length === 0;
+}
+
+async function answerInvitation(id, action) {
+  try {
+    await api("POST", `/v1/invitations/${id}/${action}`);
+    await loadInvitations();
+    if (action === "accept") { await loadConversations(); select(id); }
+  } catch (err) { showSideError(err); }
+}
+
+async function blockUser(userId, username) {
+  if (!confirm(`Block ${username}? They will not be able to invite you, and neither of you will see the other's presence.`)) return;
+  try {
+    await api("PUT", `/v1/blocks/${userId}`);
+    await loadInvitations();
+    await loadPresence();
+  } catch (err) { showSideError(err); }
+}
+
 async function loadPresence() {
   const { presence } = await api("GET", "/v1/presence");
   for (const p of presence) state.presence.set(p.user_id, p);
@@ -153,6 +187,8 @@ function onFrame(f) {
     if (f.state === "start") m.set(f.user_id, Date.now() + (f.ttl_ms || 5000));
     else m.delete(f.user_id);
     renderTyping();
+  } else if (f.type === "invitation") {
+    loadInvitations().catch(showSideError);
   } else if (f.type === "presence") {
     state.presence.set(f.user_id, f);
     renderChat();
@@ -186,10 +222,15 @@ function scheduleRender() {
   requestAnimationFrame(() => { renderPending = false; renderSidebar(); renderChat(); });
 }
 
+function dmPartner(c) {
+  if (!c.info) return null;
+  return c.info.members.find((m) => m.user_id !== state.me) || (c.info.invited || [])[0] || null;
+}
+
 function convTitle(c) {
   if (!c.info) return "(loading)";
   if (c.info.type === "group") return c.info.title || "group";
-  const other = c.info.members.find((m) => m.user_id !== state.me);
+  const other = dmPartner(c);
   return other ? other.username : "DM";
 }
 
@@ -226,11 +267,15 @@ function renderChat() {
   const c = id && state.convs.get(id);
   $("composer").hidden = !c;
   $("add-member").hidden = !(c && c.info && c.info.type === "group");
+  $("dm-actions").hidden = !(c && c.info && c.info.type === "dm");
   if (!c) return;
   $("chat-header").replaceChildren(convTitle(c), el("span", { class: "meta muted" }, `  seq ${client ? client.cursor(id) : 0}`));
   const members = $("members");
   members.replaceChildren();
-  if (c.info) for (const m of c.info.members) if (m.user_id !== state.me) members.append(presenceLabel(m.user_id));
+  if (c.info) {
+    for (const m of c.info.members) if (m.user_id !== state.me) members.append(presenceLabel(m.user_id));
+    for (const m of c.info.invited || []) members.append(el("span", { class: "muted" }, `${m.username} (invited)`));
+  }
 
   const ol = $("messages");
   const atBottom = ol.scrollHeight - ol.scrollTop - ol.clientHeight < 40;
@@ -335,6 +380,11 @@ function wireUI() {
       $("add-username").value = "";
     } catch (err) { showChatError(err); }
   });
+  $("block").addEventListener("click", () => {
+    const c = state.convs.get(state.selected);
+    const other = c && dmPartner(c);
+    if (other) blockUser(other.user_id, other.username);
+  });
   $("leave").addEventListener("click", async () => {
     if (!confirm("Leave this group?")) return;
     try { await api("DELETE", `/v1/conversations/${state.selected}/members/${state.me}`); } catch (err) { showChatError(err); }
@@ -388,7 +438,7 @@ async function startSession() {
     onFrame,
     onRemoved: (id) => { state.convs.delete(id); if (state.selected === id) state.selected = null; renderSidebar(); renderChat(); },
     onStatus: (s) => { const n = $("conn-status"); n.textContent = s; n.className = "status " + s; },
-    onReady: () => { loadConversations().catch(showSideError); },
+    onReady: () => { loadConversations().catch(showSideError); loadInvitations().catch(showSideError); },
   });
   client.start();
 }

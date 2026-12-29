@@ -85,6 +85,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 	a.Metrics = metrics.New()
 	a.Chat = chat.NewService(pool, pub, log, chat.Config{MaxBodyChars: cfg.MaxBodyChars})
 	a.Chat.OnPublishError = a.Metrics.PublishErrors.Inc
+	a.Chat.Notifier = chat.BrokerNotifier{Broker: a.Broker}
 
 	a.Gateway = gateway.New(gateway.Config{
 		WatermarkInterval: cfg.WatermarkInterval,
