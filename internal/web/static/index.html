@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat test client</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <section id="login" class="card">
+    <h1>Chat test client</h1>
+    <form id="login-form">
+      <label>Username <input id="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password" required minlength="8"></label>
+      <div class="row">
+        <button type="submit" data-action="login">Log in</button>
+        <button type="submit" data-action="signup">Sign up</button>
+      </div>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="main" hidden>
+    <aside id="sidebar">
+      <header>
+        <span id="me"></span>
+        <span id="conn-status" class="status offline" title="connection">offline</span>
+        <button id="logout" class="small">Log out</button>
+      </header>
+      <form id="new-dm" class="stack">
+        <input id="dm-username" placeholder="username for a DM" required>
+        <button type="submit" class="small">New DM</button>
+      </form>
+      <form id="new-group" class="stack">
+        <input id="group-title" placeholder="group title" required maxlength="100">
+        <input id="group-members" placeholder="members: alice, bob">
+        <button type="submit" class="small">New group</button>
+      </form>
+      <p id="side-error" class="error" role="alert"></p>
+      <ul id="conversations"></ul>
+    </aside>
+
+    <main id="chat">
+      <header id="chat-header"><span class="muted">Select a conversation</span></header>
+      <div id="members"></div>
+      <ol id="messages"></ol>
+      <div id="typing" class="muted"></div>
+      <form id="composer" hidden>
+        <input id="body" autocomplete="off" maxlength="4000" placeholder="Message">
+        <button type="submit">Send</button>
+      </form>
+      <form id="add-member" class="row" hidden>
+        <input id="add-username" placeholder="add member by username">
+        <button type="submit" class="small">Add</button>
+        <button type="button" id="leave" class="small">Leave group</button>
+      </form>
+      <p id="chat-error" class="error" role="alert"></p>
+    </main>
+  </section>
+</body>
+</html>

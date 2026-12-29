@@ -1,0 +1,43 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: #1d1d1f; background: #f4f5f7; height: 100vh; }
+[hidden] { display: none !important; }
+button { cursor: pointer; padding: 6px 12px; border: 1px solid #2f6fde; background: #2f6fde; color: #fff; border-radius: 4px; }
+button.small { padding: 3px 8px; font-size: 12px; }
+button.link { background: none; border: none; color: #2f6fde; padding: 0 4px; font-size: 12px; }
+input { padding: 6px 8px; border: 1px solid #c8ccd2; border-radius: 4px; width: 100%; }
+.card { max-width: 360px; margin: 10vh auto; background: #fff; padding: 24px; border-radius: 8px; box-shadow: 0 1px 4px #0002; }
+.card label { display: block; margin-bottom: 12px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.stack { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.error { color: #c0392b; min-height: 1em; margin: 4px 0; }
+.muted { color: #777; }
+#main { display: flex; height: 100vh; }
+#sidebar { width: 280px; background: #fff; border-right: 1px solid #ddd; padding: 12px; overflow-y: auto; }
+#sidebar header { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+#me { font-weight: 600; flex: 1; }
+#conversations { list-style: none; padding: 0; margin: 0; }
+#conversations li { padding: 8px; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between; }
+#conversations li.active { background: #e6eefc; }
+#conversations li .unread { background: #2f6fde; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; }
+#chat { flex: 1; display: flex; flex-direction: column; padding: 12px; min-width: 0; }
+#chat-header { font-weight: 600; font-size: 16px; }
+#members { font-size: 12px; margin: 4px 0 8px; }
+#members span { margin-right: 10px; }
+#messages { flex: 1; overflow-y: auto; list-style: none; padding: 0; margin: 0; background: #fff; border: 1px solid #ddd; border-radius: 6px; }
+#messages li { padding: 6px 10px; border-bottom: 1px solid #f0f0f0; }
+#messages li.mine { background: #f7faff; }
+#messages li.system { color: #777; font-size: 12px; font-style: italic; }
+#messages li.deleted .body { color: #999; font-style: italic; }
+#messages .meta { font-size: 11px; color: #888; margin-left: 6px; }
+#messages .who { font-weight: 600; margin-right: 6px; }
+#messages .ticks.read { color: #2f6fde; }
+#typing { height: 1.4em; font-size: 12px; margin: 4px 0; }
+#composer { display: flex; gap: 8px; }
+#add-member { margin-top: 8px; }
+.status { font-size: 11px; padding: 1px 6px; border-radius: 8px; color: #fff; }
+.status.online { background: #2e9d57; }
+.status.connecting { background: #d49b1a; }
+.status.offline { background: #999; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; background: #bbb; }
+.dot.online { background: #2e9d57; }
+.dot.away { background: #d49b1a; }

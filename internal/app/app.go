@@ -21,6 +21,7 @@ import (
 	"chatserver/internal/presence"
 	"chatserver/internal/ratelimit"
 	"chatserver/internal/typing"
+	"chatserver/internal/web"
 )
 
 type App struct {
@@ -118,6 +119,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 		mux.Handle("GET /metrics", a.Metrics.Handler())
 	}
 	mux.Handle("GET /v1/ws", a.Gateway)
+	web.Routes(mux)
 	authSvc.Routes(mux, protect)
 	a.Chat.Routes(mux, protect)
 	a.Presence.Routes(mux, protect, func(r *http.Request) (uuid.UUID, bool) {
