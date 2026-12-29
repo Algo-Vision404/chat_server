@@ -13,6 +13,7 @@ import (
 var scenarios = map[string]func() error{
 	"receipts": demoReceipts,
 	"edits":    demoEdits,
+	"typing":   demoTyping,
 }
 
 func main() {

@@ -17,6 +17,7 @@ import (
 	"chatserver/internal/gateway"
 	"chatserver/internal/httpx"
 	"chatserver/internal/metrics"
+	"chatserver/internal/typing"
 )
 
 type App struct {
@@ -31,6 +32,7 @@ type App struct {
 	Chat    *chat.Service
 	Gateway *gateway.Gateway
 	Metrics *metrics.Metrics
+	Typing  *typing.Service
 }
 
 type options struct {
@@ -89,6 +91,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, opts ...Option
 		WriteTimeout:      cfg.WriteTimeout,
 		AllowedOrigins:    cfg.AllowedOrigins,
 	}, authSvc, a.Chat, a.Broker, log, a.Metrics)
+	a.Typing = typing.New(a.Chat, a.Broker, log, cfg.TypingTTL, cfg.TypingThrottle)
+	a.Gateway.Typing = a.Typing
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
@@ -132,6 +136,7 @@ func (a *App) readyz(w http.ResponseWriter, r *http.Request) {
 func (a *App) Shutdown(ctx context.Context) error {
 	a.draining.Store(true)
 	err := a.Gateway.Shutdown(ctx)
+	a.Typing.Close()
 	_ = a.Broker.Close()
 	return err
 }
