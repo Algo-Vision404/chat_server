@@ -4,6 +4,7 @@ import (
 	"chatserver/internal/testutil"
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -199,7 +200,7 @@ func TestSlowConsumerDroppedWithoutBlockingOthers(t *testing.T) {
 	// bob, with a generous cap.
 	const maxSends = 4000
 	body := strings.Repeat("y", 3900)
-	var worst time.Duration
+	var durations []time.Duration
 	var last int64
 	n := 0
 	for n < maxSends && s.App.Gateway.ConnCount() == 2 {
@@ -210,13 +211,15 @@ func TestSlowConsumerDroppedWithoutBlockingOthers(t *testing.T) {
 		}
 		n++
 		last = r.Seq
-		if d := time.Since(start); d > worst {
-			worst = d
-		}
+		durations = append(durations, time.Since(start))
 	}
-	// Publishing never waits on a slow socket.
-	if worst > 250*time.Millisecond {
-		t.Fatalf("slowest send took %s", worst)
+	// Publishing never waits on a slow socket. If it did, sends would stall
+	// for the write timeout (10s); occasional GC or fsync pauses on a busy
+	// CI runner are not that, so check the bulk and the extreme separately.
+	slices.Sort(durations)
+	p95, worst := durations[len(durations)*95/100], durations[len(durations)-1]
+	if p95 > 250*time.Millisecond || worst > 2*time.Second {
+		t.Fatalf("send latency p95=%s max=%s: publishing appears to wait on the stalled reader", p95, worst)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for s.App.Gateway.ConnCount() != 1 {
