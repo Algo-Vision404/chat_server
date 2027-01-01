@@ -4,3 +4,4 @@ tmp/
 *.test
 *.out
 tmp_*
+backups/
