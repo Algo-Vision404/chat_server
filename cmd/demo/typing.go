@@ -1,12 +1,12 @@
 package main
 
 import (
-	"chatserver/internal/testutil"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"chatserver/internal/protocol"
+	"chatserver/internal/testutil"
 )
 
 // demoTyping: alice types for ~3 s (one keystroke every 150 ms) and stops

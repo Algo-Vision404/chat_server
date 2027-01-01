@@ -1,7 +1,6 @@
 package typing_test
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"testing"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"chatserver/internal/config"
 	"chatserver/internal/protocol"
 	"chatserver/internal/testserver"
+	"chatserver/internal/testutil"
 )
 
 const (

@@ -47,7 +47,7 @@
 | **Consent and blocking** | Joining needs consent: adding someone creates an invitation they accept or decline (DMs work as message requests). Blocking drops the blocked user's invitations silently and hides presence both ways |
 | **Messaging** | Text messages with at-least-once delivery, client-generated idempotency keys and a gapless server-assigned `seq` per conversation |
 | **Message lifecycle** | Edit (author only) and soft delete (author, or group moderators); deleted content is tombstoned in sync |
-| **Receipts** | Persistent, monotonic `delivered` and `read` receipts, aggregated per message in groups |
+| **Receipts** | Per-member `delivered` and `read` markers ("everything from others up to seq N"), persistent and monotonic; one event per marker move, so reading a burst of messages costs one event, not one per message |
 | **Typing** | Ephemeral, throttled indicators with a server-side TTL; never written to the database |
 | **Presence** | Online, away and offline status aggregated across devices, with a reconnect grace period; persisted `last_seen` with a privacy setting; visible only to users who share a conversation |
 | **Offline sync** | Per-conversation cursors; periodic **watermarks** reveal missed events even on quiet conversations |
@@ -316,7 +316,7 @@ JSON bodies. Authenticated endpoints use `Authorization: Bearer <access token>`.
 | `POST /v1/invitations/{id}/accept` · `/decline` | Join (a `member_join` event) or refuse |
 | `GET /v1/blocks` · `PUT`/`DELETE /v1/blocks/{user_id}` | Block or unblock a user |
 | `DELETE /v1/conversations/{id}` | Owner; sync then answers `gone` |
-| `GET /v1/conversations/{id}/messages/{message_id}/receipts` | Per-user and aggregate receipts |
+| `GET /v1/conversations/{id}/messages/{message_id}/receipts` | Which members have received and read the message, computed from their markers |
 | `GET /v1/presence` | Presence of everyone you share a conversation with |
 | `GET` / `PUT /v1/me/settings` | `last_seen_visibility`: `members` or `nobody` |
 | `GET /healthz` · `/readyz` · `/metrics` | Liveness · readiness (503 while draining) · Prometheus |
@@ -327,7 +327,7 @@ Authenticate with the `Authorization` header, or, in browsers, with a second sub
 
 | Direction | Frames |
 |---|---|
-| Client → server | `send` · `sync` · `edit` · `delete` · `receipt` · `typing` · `activity` |
+| Client → server | `send` · `sync` · `edit` · `delete` · `receipt {kind, up_to_seq}` · `typing` · `activity` |
 | Server → client | `ready` · `watermarks` · `event` · `ack` · `sync_result` · `typing` · `presence` · `invitation` · `error` |
 
 Event types (all consume a `seq`): `message` · `edit` · `delete` · `delivered` · `read` · `member_join` · `member_leave` · `member_role`.

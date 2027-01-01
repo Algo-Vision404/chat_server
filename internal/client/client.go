@@ -721,9 +721,16 @@ func (c *Client) Delete(ctx context.Context, conv, msg uuid.UUID) (protocol.Ack,
 	return c.mutate(ctx, protocol.ClientFrame{Type: protocol.TypeDelete, ConversationID: conv, MessageID: msg})
 }
 
-// Receipt sends a "delivered" or "read" receipt.
-func (c *Client) Receipt(ctx context.Context, conv, msg uuid.UUID, kind string) (protocol.Ack, error) {
-	return c.mutate(ctx, protocol.ClientFrame{Type: protocol.TypeReceipt, ConversationID: conv, MessageID: msg, Kind: kind})
+// MarkRead moves this user's read marker in conv to upToSeq: every message
+// from others at or below it has been read. Usually upToSeq is the cursor.
+// Calls that do not advance the marker are acknowledged as no-ops.
+func (c *Client) MarkRead(ctx context.Context, conv uuid.UUID, upToSeq int64) (protocol.Ack, error) {
+	return c.mutate(ctx, protocol.ClientFrame{Type: protocol.TypeReceipt, ConversationID: conv, Kind: "read", UpToSeq: upToSeq})
+}
+
+// MarkDelivered moves this user's delivered marker in conv to upToSeq.
+func (c *Client) MarkDelivered(ctx context.Context, conv uuid.UUID, upToSeq int64) (protocol.Ack, error) {
+	return c.mutate(ctx, protocol.ClientFrame{Type: protocol.TypeReceipt, ConversationID: conv, Kind: "delivered", UpToSeq: upToSeq})
 }
 
 // fire sends a frame once if connected (ephemeral frames).

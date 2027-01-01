@@ -1,7 +1,6 @@
 package main
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"chatserver/internal/config"
 	"chatserver/internal/protocol"
 	"chatserver/internal/testserver"
+	"chatserver/internal/testutil"
 )
 
 // demoLimits: in one group, mallory floods messages and is throttled to

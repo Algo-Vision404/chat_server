@@ -1,7 +1,6 @@
 package gateway_test
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"net/http"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"chatserver/internal/config"
 	"chatserver/internal/protocol"
 	"chatserver/internal/testserver"
+	"chatserver/internal/testutil"
 )
 
 // bulkGroups creates n groups containing only owner, directly in SQL.

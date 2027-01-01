@@ -61,6 +61,19 @@ func MigrateUp(dsn string) error {
 	return nil
 }
 
+// MigrateTo moves the schema to exactly version v (up or down).
+func MigrateTo(dsn string, v uint) error {
+	m, err := newMigrator(dsn)
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	if err := m.Migrate(v); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return fmt.Errorf("migrate to %d: %w", v, err)
+	}
+	return nil
+}
+
 // MigrateDown rolls back all migrations.
 func MigrateDown(dsn string) error {
 	m, err := newMigrator(dsn)

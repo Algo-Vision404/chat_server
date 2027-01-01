@@ -1,7 +1,6 @@
 package gateway_test
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"encoding/json"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"chatserver/internal/chat"
 	"chatserver/internal/protocol"
 	"chatserver/internal/testserver"
+	"chatserver/internal/testutil"
 )
 
 type pair struct {

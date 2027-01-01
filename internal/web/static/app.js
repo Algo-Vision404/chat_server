@@ -57,7 +57,7 @@ async function api(method, path, body, retried) {
 // ---- state ----
 const state = {
   me: null,
-  convs: new Map(), // id -> {info, msgs: Map, order: [], pending: Map, system: [], myDelivered:Set, myRead:Set, unread}
+  convs: new Map(), // id -> {info, msgs: Map, order: [], pending: Map, markers: Map(user -> {d, r})}
   selected: null,
   presence: new Map(), // user id -> {status, last_seen}
   names: new Map(),
@@ -68,7 +68,7 @@ let client = null;
 function conv(id) {
   let c = state.convs.get(id);
   if (!c) {
-    c = { info: null, msgs: new Map(), order: [], pending: new Map(), myDelivered: new Set(), myRead: new Set() };
+    c = { info: null, msgs: new Map(), order: [], pending: new Map(), markers: new Map() };
     state.convs.set(id, c);
   }
   return c;
@@ -80,9 +80,13 @@ async function loadConversations() {
   const { conversations } = await api("GET", "/v1/conversations");
   const seen = new Set();
   for (const info of conversations) {
-    conv(info.id).info = info;
+    const c = conv(info.id);
+    c.info = info;
     seen.add(info.id);
-    for (const m of info.members) state.names.set(m.user_id, m.username);
+    for (const m of info.members) {
+      state.names.set(m.user_id, m.username);
+      bumpMarker(c, m.user_id, m.delivered_seq || 0, m.read_seq || 0);
+    }
   }
   for (const id of [...state.convs.keys()]) if (!seen.has(id) && state.convs.get(id).info) state.convs.delete(id);
   renderSidebar();
@@ -141,7 +145,7 @@ function onEvent(ev) {
   const p = ev.payload || {};
   switch (ev.type) {
     case "message": {
-      const m = { id: ev.message_id, seq: ev.seq, sender: p.sender_id, body: p.body || "", deleted: !!p.deleted, edited: false, delivered: 0, read: 0, at: ev.created_at };
+      const m = { id: ev.message_id, seq: ev.seq, sender: p.sender_id, body: p.body || "", deleted: !!p.deleted, edited: false, at: ev.created_at };
       c.msgs.set(m.id, m);
       c.order.push(m.id);
       if (p.sender_id === state.me) c.pending.delete(p.client_msg_id);
@@ -159,12 +163,10 @@ function onEvent(ev) {
     }
     case "delivered":
     case "read": {
-      const m = c.msgs.get(ev.message_id);
-      if (m) { m.delivered = p.delivered_count; m.read = p.read_count; }
-      if (p.user_id === state.me) {
-        c.myDelivered.add(ev.message_id);
-        if (ev.type === "read") c.myRead.add(ev.message_id);
-      }
+      // Markers: "everything from others up to seq N". Events written
+      // before markers existed carry message_seq instead of up_to_seq.
+      const up = p.up_to_seq ?? p.message_seq ?? 0;
+      bumpMarker(c, p.user_id, up, ev.type === "read" ? up : 0);
       break;
     }
     case "member_join":
@@ -197,19 +199,48 @@ function onFrame(f) {
   }
 }
 
-// ---- receipts: delivered for recent messages, read for the open one ----
+// ---- receipts: one marker per member ("read/delivered up to seq N") ----
+function marker(c, uid) {
+  let m = c.markers.get(uid);
+  if (!m) { m = { d: 0, r: 0 }; c.markers.set(uid, m); }
+  return m;
+}
+
+// Markers only move forward; read implies delivered.
+function bumpMarker(c, uid, delivered, read) {
+  const m = marker(c, uid);
+  m.r = Math.max(m.r, read);
+  m.d = Math.max(m.d, delivered, m.r);
+}
+
+// Newest message seq from someone else: the furthest a marker can move.
+function latestFromOthers(c) {
+  let max = 0;
+  for (const x of c.order) {
+    if (typeof x !== "string") continue;
+    const m = c.msgs.get(x);
+    if (m && m.sender !== state.me && m.seq > max) max = m.seq;
+  }
+  return max;
+}
+
+// Debounced: a burst of messages becomes one marker move, not one receipt
+// each. The open conversation is marked read; the rest delivered.
 let receiptTimer = null;
 function scheduleReceipts() { clearTimeout(receiptTimer); receiptTimer = setTimeout(sendReceipts, 300); }
 function sendReceipts() {
-  if (!client || !client.ready) return;
+  if (!client || !client.ready || !state.me) return;
   for (const [id, c] of state.convs) {
+    const up = latestFromOthers(c);
+    if (!up) continue;
+    const mine = marker(c, state.me);
     const visible = id === state.selected && document.visibilityState === "visible";
-    const recent = c.order.filter((x) => typeof x === "string").slice(-20);
-    for (const mid of recent) {
-      const m = c.msgs.get(mid);
-      if (!m || m.sender === state.me || m.deleted) continue;
-      if (visible && !c.myRead.has(mid)) { c.myRead.add(mid); c.myDelivered.add(mid); client.receipt(id, mid, "read").catch(() => {}); }
-      else if (!c.myDelivered.has(mid)) { c.myDelivered.add(mid); client.receipt(id, mid, "delivered").catch(() => {}); }
+    if (visible && up > mine.r) {
+      bumpMarker(c, state.me, up, up);
+      client.markRead(id, up).catch(() => {});
+    } else if (up > mine.d) {
+      bumpMarker(c, state.me, up, 0);
+      client.markDelivered(id, up).catch(() => {});
     }
   }
 }
@@ -241,12 +272,12 @@ function renderSidebar() {
     if (!c.info) continue;
     const li = el("li", { class: id === state.selected ? "active" : "", onclick: () => select(id) },
       el("span", {}, (c.info.type === "group" ? "# " : "@ ") + convTitle(c)));
-    // Unread = others' live messages without my read receipt (derived from
-    // the event stream, so history replay does not inflate it).
+    // Unread = others' messages above my read marker.
+    const readUpTo = marker(c, state.me).r;
     const unread = id === state.selected ? 0 : c.order.filter((x) => {
       if (typeof x !== "string") return false;
       const m = c.msgs.get(x);
-      return m && m.sender !== state.me && !m.deleted && !c.myRead.has(x);
+      return m && m.sender !== state.me && !m.deleted && m.seq > readUpTo;
     }).length;
     if (unread) li.append(el("span", { class: "unread" }, unread));
     ul.append(li);
@@ -289,9 +320,12 @@ function renderChat() {
       el("span", { class: "body" }, m.deleted ? "message deleted" : m.body));
     if (m.edited && !m.deleted) li.append(el("span", { class: "meta" }, "(edited)"));
     if (mine && !m.deleted) {
-      const others = c.info ? c.info.members.length - 1 : 1;
-      const ticks = m.read >= others && others > 0 ? "✓✓ read" : m.read > 0 ? `✓✓ read by ${m.read}` : m.delivered > 0 ? "✓✓ delivered" : "✓ sent";
-      li.append(el("span", { class: "meta ticks" + (m.read ? " read" : "") }, ticks));
+      // A member has read m when their read marker reaches m.seq.
+      const others = c.info ? c.info.members.filter((x) => x.user_id !== state.me) : [];
+      const read = others.filter((x) => marker(c, x.user_id).r >= m.seq).length;
+      const delivered = others.filter((x) => marker(c, x.user_id).d >= m.seq).length;
+      const ticks = others.length > 0 && read === others.length ? "✓✓ read" : read > 0 ? `✓✓ read by ${read}` : delivered > 0 ? "✓✓ delivered" : "✓ sent";
+      li.append(el("span", { class: "meta ticks" + (read ? " read" : "") }, ticks));
       li.append(el("button", { class: "link", onclick: () => editMessage(id, m) }, "edit"));
       li.append(el("button", { class: "link", onclick: () => client.remove(id, m.id).catch(showChatError) }, "delete"));
     }

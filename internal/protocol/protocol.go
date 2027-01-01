@@ -146,11 +146,14 @@ type DeletePayload struct {
 	DeletedBy uuid.UUID `json:"deleted_by"`
 }
 
+// ReceiptPayload is the payload of "delivered" and "read" events. It moves
+// UserID's marker: they have received (or read) every message from others
+// with seq <= UpToSeq. Read implies delivered. A message m is read by u
+// when u's read marker >= m.seq. Events written before markers existed
+// carry "message_seq" instead; clients treat it as up_to_seq.
 type ReceiptPayload struct {
-	UserID         uuid.UUID `json:"user_id"`
-	MessageSeq     int64     `json:"message_seq"`
-	DeliveredCount int       `json:"delivered_count"`
-	ReadCount      int       `json:"read_count"`
+	UserID  uuid.UUID `json:"user_id"`
+	UpToSeq int64     `json:"up_to_seq"`
 }
 
 type MemberPayload struct {
@@ -239,6 +242,7 @@ type ClientFrame struct {
 	Body           string    `json:"body,omitempty"`
 	AfterSeq       int64     `json:"after_seq,omitempty"`
 	Limit          int       `json:"limit,omitempty"`
-	Kind           string    `json:"kind,omitempty"`  // receipt: "delivered" or "read"
-	State          string    `json:"state,omitempty"` // typing: "start" or "stop"
+	Kind           string    `json:"kind,omitempty"`      // receipt: "delivered" or "read"
+	UpToSeq        int64     `json:"up_to_seq,omitempty"` // receipt: marker target (or give message_id)
+	State          string    `json:"state,omitempty"`     // typing: "start" or "stop"
 }

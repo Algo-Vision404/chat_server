@@ -1,7 +1,6 @@
 package gateway_test
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"net/http"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"chatserver/internal/config"
 	"chatserver/internal/protocol"
 	"chatserver/internal/testserver"
+	"chatserver/internal/testutil"
 )
 
 func TestWebSocketSendRateLimit(t *testing.T) {

@@ -76,10 +76,13 @@ try {
   const msg = await waitFor(() => bob.events.find((e) => e.seq === 3), "live message");
   check(msg.type === "message" && msg.payload.body === "hello from node", "bob receives the message live");
 
-  const r = await bob.client.receipt(conv, msg.message_id, "read");
-  check(r.seq === 4, "read receipt acked");
-  await waitFor(() => alice.events.find((e) => e.type === "read" && e.message_id === msg.message_id), "read event");
-  ok("alice sees the read receipt");
+  const r = await bob.client.markRead(conv, bob.client.cursor(conv));
+  check(r.seq === 4 && !r.noop, "read marker acked");
+  await waitFor(() => alice.events.find((e) => e.type === "read" && e.payload.user_id === b.data.user.id && e.payload.up_to_seq === 3), "read event");
+  ok("alice sees bob's read marker reach the message");
+  await waitFor(() => bob.client.cursor(conv) === 4, "bob applies his own receipt");
+  const again = await bob.client.markRead(conv, bob.client.cursor(conv));
+  check(again.noop === true, "reading up to the newest event (his own receipt) is a no-op");
 
   alice.client.typing(conv, "start");
   const ty = await waitFor(() => bob.frames.find((f) => f.type === "typing" && f.state === "start"), "typing");

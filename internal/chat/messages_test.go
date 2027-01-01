@@ -1,7 +1,6 @@
 package chat_test
 
 import (
-	"chatserver/internal/testutil"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,6 +9,7 @@ import (
 
 	"chatserver/internal/chat"
 	"chatserver/internal/protocol"
+	"chatserver/internal/testutil"
 )
 
 // view is a client-side projection built only from events, the way a

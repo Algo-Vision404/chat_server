@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"io"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 
 	"chatserver/internal/protocol"
 	"chatserver/internal/testserver"
+	"chatserver/internal/testutil"
 )
 
 func scrape(t *testing.T, s *testserver.Server) string {

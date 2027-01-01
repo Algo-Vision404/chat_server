@@ -1,7 +1,6 @@
 package main
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"fmt"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"chatserver/internal/protocol"
+	"chatserver/internal/testutil"
 )
 
 // timeline is a client-side rendering built only from applied events.

@@ -347,7 +347,10 @@ export class ChatClient {
 
   edit(conv, msg, body) { return this._mutate({ type: "edit", conversation_id: conv, message_id: msg, body }); }
   remove(conv, msg) { return this._mutate({ type: "delete", conversation_id: conv, message_id: msg }); }
-  receipt(conv, msg, kind) { return this._mutate({ type: "receipt", conversation_id: conv, message_id: msg, kind }); }
+  /** Move my read marker: every message from others up to seq has been read. */
+  markRead(conv, upToSeq) { return this._mutate({ type: "receipt", conversation_id: conv, kind: "read", up_to_seq: upToSeq }); }
+  /** Move my delivered marker. */
+  markDelivered(conv, upToSeq) { return this._mutate({ type: "receipt", conversation_id: conv, kind: "delivered", up_to_seq: upToSeq }); }
 
   /** Ephemeral frames: sent once if connected, never retried. */
   typing(conv, state) { if (this.ready) this._write({ type: "typing", conversation_id: conv, state }); }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -147,7 +148,7 @@ func (g *Gateway) dispatch(c *conn, f protocol.ClientFrame) {
 		res, err := g.chat.Delete(ctx, c.user, f.ConversationID, f.MessageID)
 		g.mutationAck(ctx, c, f, res, err)
 	case protocol.TypeReceipt:
-		res, err := g.chat.Receipt(ctx, c.user, f.ConversationID, f.MessageID, f.Kind)
+		res, err := g.chat.Receipt(ctx, c.user, f.ConversationID, f.Kind, f.UpToSeq, f.MessageID)
 		g.mutationAck(ctx, c, f, res, err)
 	case protocol.TypeTyping:
 		if g.Typing == nil {
@@ -206,6 +207,10 @@ func (g *Gateway) mutationAck(ctx context.Context, c *conn, f protocol.ClientFra
 	if g.Presence != nil {
 		g.Presence.Activity(c.user, c.id)
 	}
-	c.send(protocol.Ack{Type: protocol.TypeAck, RequestID: f.RequestID, ConversationID: f.ConversationID,
-		MessageID: &f.MessageID, EventID: res.EventID, Seq: res.Seq, Noop: res.Noop})
+	ack := protocol.Ack{Type: protocol.TypeAck, RequestID: f.RequestID, ConversationID: f.ConversationID,
+		EventID: res.EventID, Seq: res.Seq, Noop: res.Noop}
+	if f.MessageID != uuid.Nil {
+		ack.MessageID = &f.MessageID
+	}
+	c.send(ack)
 }

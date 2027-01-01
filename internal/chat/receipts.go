@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,57 +15,71 @@ const (
 	ReceiptRead      = "read"
 )
 
-// Receipt records that user has received ("delivered") or read ("read") a
-// message. Receipts are monotonic per (message, user): read implies
-// delivered, and a receipt that would not advance the state is a no-op, so
-// duplicates and out-of-order arrivals produce no extra events.
-func (s *Service) Receipt(ctx context.Context, user, conv, msg uuid.UUID, kind string) (MutationResult, error) {
+// Receipt moves user's delivered or read marker in conv: "I have received
+// (or read) every message from others up to seq upToSeq". If msg is set,
+// its seq is the target instead.
+//
+// The target is clamped to the latest message from someone else at or
+// below it, so marking "up to the newest event" (which may itself be a
+// receipt) never creates another event. Markers only move forward: a
+// receipt that would not advance them is a no-op. Read implies delivered.
+//
+// One event per advance replaces one event per message per reader: reading
+// 50 new messages in a group is a single event, not 50.
+func (s *Service) Receipt(ctx context.Context, user, conv uuid.UUID, kind string, upToSeq int64, msg uuid.UUID) (MutationResult, error) {
 	if kind != ReceiptDelivered && kind != ReceiptRead {
 		return MutationResult{}, badRequest("kind must be 'delivered' or 'read'")
+	}
+	if msg == uuid.Nil && upToSeq <= 0 {
+		return MutationResult{}, badRequest("up_to_seq (or message_id) is required")
 	}
 	var res MutationResult
 	_, err := s.mutateConv(ctx, conv, func(tx pgx.Tx, c convRow) (*outcome, error) {
 		if _, err := s.requireLive(ctx, tx, c, user); err != nil {
 			return nil, err
 		}
-		var sender uuid.UUID
-		var msgSeq int64
-		err := tx.QueryRow(ctx, `SELECT sender_id, seq FROM messages WHERE id = $1 AND conversation_id = $2`, msg, conv).Scan(&sender, &msgSeq)
+		if msg != uuid.Nil {
+			err := tx.QueryRow(ctx, `SELECT seq FROM messages WHERE id = $1 AND conversation_id = $2`, msg, conv).Scan(&upToSeq)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrMessageNotFound
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		var target int64
+		err := tx.QueryRow(ctx, `SELECT seq FROM messages WHERE conversation_id = $1 AND seq <= $2 AND sender_id <> $3
+			ORDER BY seq DESC LIMIT 1`, conv, upToSeq, user).Scan(&target)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrMessageNotFound
+			res.Noop = true // nothing from anyone else yet
+			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
-		if sender == user {
-			return nil, badRequest("cannot send a receipt for your own message")
-		}
 
-		var delivered, read *time.Time
-		err = tx.QueryRow(ctx, `SELECT delivered_at, read_at FROM receipts WHERE message_id = $1 AND user_id = $2`, msg, user).Scan(&delivered, &read)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var delivered, read int64
+		if err := tx.QueryRow(ctx, `SELECT delivered_seq, read_seq FROM members WHERE conversation_id = $1 AND user_id = $2`,
+			conv, user).Scan(&delivered, &read); err != nil {
 			return nil, err
 		}
-		if read != nil || (kind == ReceiptDelivered && delivered != nil) {
+		current := delivered
+		if kind == ReceiptRead {
+			current = read
+		}
+		if target <= current {
 			res.Noop = true
 			return nil, nil
 		}
-		q := `INSERT INTO receipts (message_id, user_id, delivered_at) VALUES ($1, $2, now())
-			ON CONFLICT (message_id, user_id) DO NOTHING`
+		q := `UPDATE members SET delivered_seq = $3 WHERE conversation_id = $1 AND user_id = $2`
 		if kind == ReceiptRead {
-			q = `INSERT INTO receipts (message_id, user_id, delivered_at, read_at) VALUES ($1, $2, now(), now())
-				ON CONFLICT (message_id, user_id) DO UPDATE SET read_at = now(),
-					delivered_at = COALESCE(receipts.delivered_at, now())`
+			q = `UPDATE members SET read_seq = $3, delivered_seq = GREATEST(delivered_seq, $3) WHERE conversation_id = $1 AND user_id = $2`
 		}
-		if _, err := tx.Exec(ctx, q, msg, user); err != nil {
+		if _, err := tx.Exec(ctx, q, conv, user, target); err != nil {
 			return nil, err
 		}
-		p := protocol.ReceiptPayload{UserID: user, MessageSeq: msgSeq}
-		if err := tx.QueryRow(ctx, `SELECT count(delivered_at), count(read_at) FROM receipts WHERE message_id = $1`, msg).
-			Scan(&p.DeliveredCount, &p.ReadCount); err != nil {
-			return nil, err
-		}
-		ev, err := appendEvent(ctx, tx, conv, eventSpec{Type: kind, Actor: &user, MessageID: &msg, Payload: p})
+		ev, err := appendEvent(ctx, tx, conv, eventSpec{Type: kind, Actor: &user,
+			Payload: protocol.ReceiptPayload{UserID: user, UpToSeq: target}})
 		if err != nil {
 			return nil, err
 		}
@@ -77,9 +90,9 @@ func (s *Service) Receipt(ctx context.Context, user, conv, msg uuid.UUID, kind s
 }
 
 type UserReceipt struct {
-	UserID      uuid.UUID  `json:"user_id"`
-	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
-	ReadAt      *time.Time `json:"read_at,omitempty"`
+	UserID    uuid.UUID `json:"user_id"`
+	Delivered bool      `json:"delivered"`
+	Read      bool      `json:"read"`
 }
 
 type ReceiptSummary struct {
@@ -89,36 +102,43 @@ type ReceiptSummary struct {
 	Receipts       []UserReceipt `json:"receipts"`
 }
 
-// Receipts aggregates receipts for one message (members only).
+// Receipts reports, for one message, which current members other than the
+// sender have received and read it (members only).
 func (s *Service) Receipts(ctx context.Context, user, conv, msg uuid.UUID) (ReceiptSummary, error) {
 	if err := s.requireReadable(ctx, user, conv); err != nil {
 		return ReceiptSummary{}, err
 	}
-	var exists bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2)`, msg, conv).Scan(&exists); err != nil {
-		return ReceiptSummary{}, err
-	}
-	if !exists {
+	var seq int64
+	var sender uuid.UUID
+	err := s.pool.QueryRow(ctx, `SELECT seq, sender_id FROM messages WHERE id = $1 AND conversation_id = $2`, msg, conv).Scan(&seq, &sender)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ReceiptSummary{}, ErrMessageNotFound
 	}
-	rows, err := s.pool.Query(ctx, `SELECT user_id, delivered_at, read_at FROM receipts WHERE message_id = $1 ORDER BY user_id`, msg)
+	if err != nil {
+		return ReceiptSummary{}, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT user_id, delivered_seq >= $3, read_seq >= $3 FROM members
+		WHERE conversation_id = $1 AND left_at IS NULL AND user_id <> $2 ORDER BY user_id`, conv, sender, seq)
 	if err != nil {
 		return ReceiptSummary{}, err
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (UserReceipt, error) {
 		var u UserReceipt
-		err := r.Scan(&u.UserID, &u.DeliveredAt, &u.ReadAt)
+		err := r.Scan(&u.UserID, &u.Delivered, &u.Read)
 		return u, err
 	})
 	if err != nil {
 		return ReceiptSummary{}, err
 	}
 	sum := ReceiptSummary{MessageID: msg, Receipts: list}
+	if sum.Receipts == nil {
+		sum.Receipts = []UserReceipt{}
+	}
 	for _, u := range list {
-		if u.DeliveredAt != nil {
+		if u.Delivered {
 			sum.DeliveredCount++
 		}
-		if u.ReadAt != nil {
+		if u.Read {
 			sum.ReadCount++
 		}
 	}

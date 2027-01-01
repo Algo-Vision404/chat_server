@@ -334,11 +334,11 @@ func run(o options) error {
 					}
 				}
 				if rand.Float64() < o.readPct && ctx.Err() == nil {
-					conv, msg := ev.ConversationID, *ev.MessageID
+					conv, seq := ev.ConversationID, ev.Seq
 					go func() {
 						rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
 						defer rcancel()
-						if _, err := u.c.Receipt(rctx, conv, msg, "read"); err == nil {
+						if ack, err := u.c.MarkRead(rctx, conv, seq); err == nil && !ack.Noop {
 							receipts.Add(1)
 						}
 					}()

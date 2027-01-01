@@ -1,13 +1,13 @@
 package main
 
 import (
-	"chatserver/internal/testutil"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"chatserver/internal/config"
 	"chatserver/internal/protocol"
+	"chatserver/internal/testutil"
 )
 
 // demoPresence: with a 3 s idle threshold and 2 s grace period, bob

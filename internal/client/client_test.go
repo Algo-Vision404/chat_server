@@ -1,7 +1,6 @@
 package client_test
 
 import (
-	"chatserver/internal/testutil"
 	"context"
 	"io"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 	"chatserver/internal/config"
 	"chatserver/internal/protocol"
 	"chatserver/internal/testserver"
+	"chatserver/internal/testutil"
 )
 
 type removal struct {

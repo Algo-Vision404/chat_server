@@ -35,6 +35,10 @@ type Member struct {
 	Username string    `json:"username"`
 	Role     string    `json:"role"`
 	JoinedAt time.Time `json:"joined_at"`
+	// Receipt markers: this member has received / read every message from
+	// others with seq <= these values.
+	DeliveredSeq int64 `json:"delivered_seq"`
+	ReadSeq      int64 `json:"read_seq"`
 }
 
 type Conversation struct {
@@ -478,7 +482,7 @@ func (s *Service) ListConversations(ctx context.Context, user uuid.UUID) ([]Conv
 		convs[i].Members = []Member{}
 		convs[i].Invited = []InvitedMember{}
 	}
-	mrows, err := s.pool.Query(ctx, `SELECT m.conversation_id, m.user_id, u.username, m.role, m.joined_at
+	mrows, err := s.pool.Query(ctx, `SELECT m.conversation_id, m.user_id, u.username, m.role, m.joined_at, m.delivered_seq, m.read_seq
 		FROM members m JOIN users u ON u.id = m.user_id
 		WHERE m.conversation_id = ANY($1::uuid[]) AND m.left_at IS NULL
 		ORDER BY m.joined_at, m.user_id`, uuidStrings(ids))
@@ -489,7 +493,7 @@ func (s *Service) ListConversations(ctx context.Context, user uuid.UUID) ([]Conv
 	for mrows.Next() {
 		var cid uuid.UUID
 		var m Member
-		if err := mrows.Scan(&cid, &m.UserID, &m.Username, &m.Role, &m.JoinedAt); err != nil {
+		if err := mrows.Scan(&cid, &m.UserID, &m.Username, &m.Role, &m.JoinedAt, &m.DeliveredSeq, &m.ReadSeq); err != nil {
 			return nil, err
 		}
 		i := idx[cid]
