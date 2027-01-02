@@ -18,27 +18,36 @@ const browser = spawn(browserPath, [
   // sandbox; the page under test is our own, so this is acceptable there.
   ...(process.env.CI ? ["--no-sandbox"] : []),
   "about:blank",
-], { stdio: "ignore" });
+], { stdio: ["ignore", "ignore", "pipe"] });
+let browserStderr = "";
+let browserExit = null;
+browser.stderr.on("data", (d) => { browserStderr = (browserStderr + d).slice(-4000); });
+browser.on("exit", (code, signal) => { browserExit = { code, signal }; });
 
 let failed = false;
 function cleanup() {
   try { browser.kill(); } catch (_) { /* ignore */ }
   setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch (_) { /* locked */ } }, 500);
 }
-const deadline = setTimeout(() => { console.error("FAIL: timed out"); failed = true; cleanup(); process.exit(1); }, 90000);
+const deadline = setTimeout(() => { console.error("FAIL: timed out"); failed = true; cleanup(); process.exit(1); }, 150000);
 const ok = (m) => console.log("ok   " + m);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Chrome can take well over 10s to start on a loaded CI runner.
 async function devtoolsPort() {
   const f = join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 200; i++) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 45000) {
     if (existsSync(f)) {
       const port = readFileSync(f, "utf8").split("\n")[0].trim();
       if (port) return port;
     }
+    if (browserExit) {
+      throw new Error(`browser exited during startup (code ${browserExit.code}, signal ${browserExit.signal}):\n${browserStderr}`);
+    }
     await sleep(50);
   }
-  throw new Error("browser did not start (no DevToolsActivePort)");
+  throw new Error(`browser did not start within 45s (no DevToolsActivePort):\n${browserStderr}`);
 }
 
 class Tab {
