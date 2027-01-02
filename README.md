@@ -49,7 +49,7 @@
 | **Message lifecycle** | Edit (author only) and soft delete (author, or group moderators); deleted content is tombstoned in sync |
 | **Receipts** | Per-member `delivered` and `read` markers ("everything from others up to seq N"), persistent and monotonic; one event per marker move, so reading a burst of messages costs one event, not one per message |
 | **Typing** | Ephemeral, throttled indicators with a server-side TTL; never written to the database |
-| **Presence** | Online, away and offline status aggregated across devices, with a reconnect grace period; persisted `last_seen` with a privacy setting; visible only to users who share a conversation |
+| **Presence** | Online, away and offline status aggregated across devices, with a reconnect grace period; persisted `last_seen` with a privacy setting; visible only to users who share a conversation; updates are coalesced per user and retried until delivered or superseded, so none are dropped under load |
 | **Offline sync** | Per-conversation cursors; periodic **watermarks** reveal missed events even on quiet conversations |
 | **Auth** | Argon2id passwords; opaque access and refresh tokens stored hashed; refresh rotation with reuse detection |
 | **Hardening** | Per-IP, per-user, sync and typing rate limits; bounded outbound queues; slow-consumer eviction; frame size limits; strict CSP on the web client |
@@ -356,6 +356,8 @@ All tests run against real Postgres, each on its own scratch database, and pass 
 | Metrics and trace propagation | `internal/app/observability_test.go` |
 | Two nodes over Redis | `internal/broker/redisbroker/multinode_test.go` |
 | Invitees get nothing until they accept; blocks drop invitations and hide presence | `internal/chat/invitations_test.go` |
+| Receipt markers: one event per advance, never triggered by other receipts; old receipts migrated | `internal/chat/receipts_test.go`, `internal/db/db_test.go` |
+| Presence: no updates dropped under a 4,500-user backlog; flapping collapses to the latest status; failures retried; superseded retries never delivered | `internal/presence/queue_test.go` |
 | Real browser, two tabs, invitation, offline and resync | `internal/web` (`TestBrowserTwoTabs`) |
 
 <details>

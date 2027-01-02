@@ -438,12 +438,22 @@ function wireUI() {
   // Leaving the page (including into the back/forward cache) must close the
   // socket, or the server keeps the user online while they are gone. A page
   // restored from that cache starts a fresh session and resyncs.
-  window.addEventListener("pagehide", () => { if (client) { client.stop(); client = null; } });
+  window.addEventListener("pagehide", () => { stopPresenceRefresh(); if (client) { client.stop(); client = null; } });
   window.addEventListener("pageshow", (e) => { if (e.persisted && auth.get() && !client) startSession(); });
 }
 
+// Live presence frames are best-effort (a broker can lose one), so the
+// page also re-reads presence from the server every minute while online.
+let presenceTimer = null;
+function startPresenceRefresh() {
+  clearInterval(presenceTimer);
+  presenceTimer = setInterval(() => { if (client && client.ready) loadPresence().catch(() => {}); }, 60000);
+}
+function stopPresenceRefresh() { clearInterval(presenceTimer); presenceTimer = null; }
+
 function logout() {
   auth.clear();
+  stopPresenceRefresh();
   if (client) client.stop();
   client = null;
   state.convs.clear();
@@ -475,6 +485,7 @@ async function startSession() {
     onReady: () => { loadConversations().catch(showSideError); loadInvitations().catch(showSideError); },
   });
   client.start();
+  startPresenceRefresh();
 }
 
 $("login-form").addEventListener("submit", async (e) => {

@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -44,6 +45,11 @@ const (
 type Config struct {
 	AwayAfter time.Duration
 	Grace     time.Duration
+	// Failed deliveries are retried with exponential backoff from
+	// RetryBase up to RetryMax, until they succeed or a newer status for
+	// the same user supersedes them.
+	RetryBase time.Duration
+	RetryMax  time.Duration
 }
 
 type userState struct {
@@ -54,9 +60,11 @@ type userState struct {
 }
 
 type change struct {
+	id     uint64 // increases with every emitted change
 	user   uuid.UUID
 	status string
 	at     time.Time
+	tries  int
 }
 
 type Service struct {
@@ -70,10 +78,20 @@ type Service struct {
 	users map[uuid.UUID]*userState
 	gen   uint64
 
-	changes chan change
-	stop    chan struct{}
-	wg      sync.WaitGroup
-	closed  bool
+	// Delivery queue. Only a user's latest status matters, so the queue
+	// holds at most one pending change per user: a newer change replaces
+	// an older one instead of queueing behind it. Nothing is dropped, and
+	// memory is bounded by the number of users, not the number of changes.
+	qmu     sync.Mutex
+	pending map[uuid.UUID]*change
+	order   []uuid.UUID          // users with a pending change, FIFO
+	latest  map[uuid.UUID]uint64 // id of each user's newest undelivered change
+	nextID  uint64
+	wake    chan struct{}
+
+	stop   chan struct{}
+	wg     sync.WaitGroup
+	closed bool
 }
 
 func New(pool *pgxpool.Pool, c *chat.Service, b broker.Broker, log *slog.Logger, cfg Config) *Service {
@@ -83,8 +101,15 @@ func New(pool *pgxpool.Pool, c *chat.Service, b broker.Broker, log *slog.Logger,
 	if cfg.Grace <= 0 {
 		cfg.Grace = 10 * time.Second
 	}
+	if cfg.RetryBase <= 0 {
+		cfg.RetryBase = 200 * time.Millisecond
+	}
+	if cfg.RetryMax < cfg.RetryBase {
+		cfg.RetryMax = 30 * time.Second
+	}
 	s := &Service{pool: pool, chat: c, broker: b, log: log, cfg: cfg,
-		users: map[uuid.UUID]*userState{}, changes: make(chan change, 4096), stop: make(chan struct{})}
+		users: map[uuid.UUID]*userState{}, pending: map[uuid.UUID]*change{}, latest: map[uuid.UUID]uint64{},
+		wake: make(chan struct{}, 1), stop: make(chan struct{})}
 	s.wg.Add(2)
 	go s.dispatchLoop()
 	go s.awayLoop()
@@ -97,13 +122,73 @@ func (s *Service) emitLocked(user uuid.UUID, status string) {
 	if s.closed {
 		return
 	}
-	select {
 	// Postgres timestamps have microsecond precision; truncate so the live
 	// frame, the stored value and the REST snapshot agree exactly.
-	case s.changes <- change{user: user, status: status, at: time.Now().UTC().Truncate(time.Microsecond)}:
-	default:
-		s.log.Warn("presence: change queue full; dropping update", "user_id", user, "status", status)
+	s.enqueue(&change{user: user, status: status, at: time.Now().UTC().Truncate(time.Microsecond)}, true)
+}
+
+// enqueue adds ch to the queue, replacing any pending change for the same
+// user. A retry (fresh=false) is discarded if a newer change for the user
+// has been emitted since, so an old status never overwrites a new one.
+func (s *Service) enqueue(ch *change, fresh bool) {
+	s.qmu.Lock()
+	if fresh {
+		s.nextID++
+		ch.id = s.nextID
+		s.latest[ch.user] = ch.id
+	} else if s.latest[ch.user] != ch.id {
+		s.qmu.Unlock()
+		return
 	}
+	if _, queued := s.pending[ch.user]; !queued {
+		s.order = append(s.order, ch.user)
+	}
+	s.pending[ch.user] = ch
+	s.qmu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// take removes and returns every pending change, oldest user first.
+func (s *Service) take() []*change {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	out := make([]*change, 0, len(s.order))
+	for _, u := range s.order {
+		out = append(out, s.pending[u])
+		delete(s.pending, u)
+	}
+	s.order = s.order[:0]
+	return out
+}
+
+// delivered forgets a user's change once it is the newest one delivered.
+func (s *Service) delivered(ch *change) {
+	s.qmu.Lock()
+	if s.latest[ch.user] == ch.id {
+		delete(s.latest, ch.user)
+	}
+	s.qmu.Unlock()
+}
+
+// retry schedules another attempt with exponential backoff.
+func (s *Service) retry(ch *change, err error) {
+	ch.tries++
+	wait := s.cfg.RetryBase << min(ch.tries-1, 16)
+	if wait > s.cfg.RetryMax || wait <= 0 {
+		wait = s.cfg.RetryMax
+	}
+	s.log.Warn("presence: delivery failed; will retry", "user_id", ch.user, "status", ch.status,
+		"attempt", ch.tries, "retry_in", wait, "err", err)
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return
+	}
+	time.AfterFunc(wait, func() { s.enqueue(ch, false) })
 }
 
 func (s *Service) Connect(user uuid.UUID, connID uint64) {
@@ -210,34 +295,69 @@ func (s *Service) awayLoop() {
 
 func (s *Service) dispatchLoop() {
 	defer s.wg.Done()
-	for ch := range s.changes {
-		s.dispatch(ch)
+	for {
+		select {
+		case <-s.wake:
+		case <-s.stop:
+			// Deliver what is already queued once, without retries.
+			for _, ch := range s.take() {
+				_ = s.dispatch(ch)
+			}
+			return
+		}
+		for _, ch := range s.take() {
+			if err := s.dispatch(ch); err != nil {
+				s.retry(ch, err)
+			} else {
+				s.delivered(ch)
+			}
+		}
 	}
 }
 
-func (s *Service) dispatch(ch change) {
+// dispatch persists last_seen (for offline) and publishes the status to
+// the user's current audience. Any failure is returned so the change is
+// retried; repeating a delivery is harmless (clients just set the status,
+// and last_seen is written with the same value).
+func (s *Service) dispatch(ch *change) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	f := protocol.Presence{Type: protocol.TypePresence, UserID: ch.user, Status: ch.status}
 	if ch.status == protocol.PresenceOffline {
 		if _, err := s.pool.Exec(ctx, `UPDATE users SET last_seen = $2 WHERE id = $1`, ch.user, ch.at); err != nil {
-			s.log.Warn("presence: persist last_seen", "user_id", ch.user, "err", err)
+			return fmt.Errorf("persist last_seen: %w", err)
 		}
 		vis, err := s.visibility(ctx, ch.user)
-		if err == nil && vis == VisibilityMembers {
+		if err != nil {
+			return fmt.Errorf("read visibility: %w", err)
+		}
+		if vis == VisibilityMembers {
 			at := ch.at
 			f.LastSeen = &at
 		}
 	}
 	audience, err := s.chat.CoMembers(ctx, ch.user)
 	if err != nil {
-		s.log.Warn("presence: load audience", "user_id", ch.user, "err", err)
-		return
+		return fmt.Errorf("load audience: %w", err)
+	}
+	if len(audience) == 0 {
+		return nil
 	}
 	b, _ := json.Marshal(f)
-	for _, u := range audience {
-		_ = s.broker.Publish(ctx, broker.UserTopic(u), b)
+	topics := make([]string, len(audience))
+	for i, u := range audience {
+		topics[i] = broker.UserTopic(u)
 	}
+	if mp, ok := s.broker.(broker.MultiPublisher); ok {
+		return mp.PublishMany(ctx, topics, b)
+	}
+	var errs []error
+	for _, t := range topics {
+		if err := s.broker.Publish(ctx, t, b); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Service) visibility(ctx context.Context, user uuid.UUID) (string, error) {
@@ -317,7 +437,6 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 	s.users = map[uuid.UUID]*userState{}
 	close(s.stop)
-	close(s.changes)
 	s.mu.Unlock()
 	s.wg.Wait()
 	if len(users) == 0 {
